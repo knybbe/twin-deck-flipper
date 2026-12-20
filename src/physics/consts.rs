@@ -1,0 +1,59 @@
+pub const DT_TICK: f32 = 1.0 / 60.0;
+pub const SUBSTEPS: usize = 8;
+pub const DT: f32 = DT_TICK / SUBSTEPS as f32;
+
+pub const TABLE_W: f32 = 1.0;
+pub const TABLE_L: f32 = 2.0;
+
+pub const BALL_R: f32 = 0.026;
+pub const GRAVITY_LOWER: f32 = 3.2;
+pub const GRAVITY_UPPER: f32 = 3.6;
+pub const GRAVITY_UPPER_STEEP: f32 = 4.2;
+pub const V_MAX: f32 = 6.0;
+
+pub const WALL_RESTITUTION: f32 = 0.45;
+pub const WALL_FRICTION: f32 = 0.10;
+pub const RUBBER_RESTITUTION: f32 = 0.75;
+pub const FLIPPER_RESTITUTION: f32 = 0.55;
+pub const FLIPPER_FRICTION: f32 = 0.20;
+pub const BALL_BALL_RESTITUTION: f32 = 0.90;
+pub const ROLLING_DRAG: f32 = 0.12;
+
+pub const BUMPER_KICK_SPEED: f32 = 2.4;
+pub const BUMPER_MIN_VN: f32 = 0.15;
+pub const SLING_KICK_SPEED: f32 = 1.8;
+pub const SLING_MIN_VN: f32 = 0.25;
+
+pub const FLIPPER_OMEGA_UP: f32 = 28.0;
+pub const FLIPPER_OMEGA_DOWN: f32 = 20.0;
+
+pub const PLUNGER_V_MIN: f32 = 1.2;
+pub const PLUNGER_V_RANGE: f32 = 4.6;
+
+pub const NUDGE_DV_X: f32 = 0.55;
+pub const NUDGE_DV_Y: f32 = -0.15;
+
+pub const HOLE_DEFAULT_V_CAP: f32 = 2.5;
+pub const MIN_WALL_THICK: f32 = 0.004;
+pub const CONTACT_EPS: f32 = 0.0002;
+pub const MAX_BALLS: usize = 4;
+
+pub const TRANSIT_MIN_SPEED: f32 = 1.6;
+pub const TRANSIT_MAX_SPEED: f32 = 3.5;
+pub const TRANSIT_DECEL: f32 = 0.6;
+pub const SPINNER_BALL_KEEP: f32 = 0.96;
+
+#[inline]
+pub fn n_to_world(nx: f32, ny: f32) -> crate::physics::Vec2 {
+    crate::physics::Vec2::new(nx, 2.0 * ny)
+}
+
+#[inline]
+pub fn world_to_n(x: f32, y: f32) -> (f32, f32) {
+    (x, 0.5 * y)
+}
+
+#[inline]
+pub fn mirror_nx(nx: f32) -> f32 {
+    0.90 - nx
+}

@@ -1,0 +1,42 @@
+[package]
+name = "twin-deck-flipper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glam = "0.27"
+bytemuck = { version = "1.21", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "25.0.2", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Window",
+    "Document",
+    "Element",
+    "Performance",
+    "Navigator",
+    "Location",
+    "MediaQueryList",
+    "CssStyleDeclaration",
+    "DomRect",
+] }
+console_error_panic_hook = "0.1.7"
+
+[dev-dependencies]
+naga = { version = "25", features = ["wgsl-in", "glsl-out"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
