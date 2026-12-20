@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const m = document.querySelector('meta[name="color-scheme"]');
+      const s = localStorage.getItem('tdf-theme');
+      if (s === 'light' || s === 'dark') m.content = s;
+    } catch (_) {}
+  </script>
+  <title>Twin-Deck Flipper</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <canvas id="gpu-canvas" aria-label="Twin-Deck Flipper 3D Pinball Table"></canvas>
+
+  <!-- Nudge glowing edge indicators -->
+  <div id="edge-left" class="nudge-edge nudge-edge-left" aria-hidden="true"></div>
+  <div id="edge-right" class="nudge-edge nudge-edge-right" aria-hidden="true"></div>
+
+  <!-- Compact HUD bar (top) -->
+  <header id="hud" class="hud hidden" aria-live="polite">
+    <div class="hud-left">
+      <div class="hud-player">
+        <span id="hud-player-dot" class="player-dot" aria-hidden="true"></span>
+        <span id="hud-player-name">P1</span>
+      </div>
+      <div id="hud-score" class="hud-score">0</div>
+      <div class="hud-chips">
+        <span id="hud-mult" class="chip chip-mult">1X</span>
+        <span id="hud-ball-save" class="chip chip-save hidden" title="Ball Save">SHIELD</span>
+        <span id="hud-combo" class="chip chip-combo hidden">COMBO</span>
+        <span id="hud-overdrive" class="chip chip-overdrive hidden">OVERDRIVE</span>
+        <span id="hud-multiball" class="chip chip-mb hidden">MULTIBALL</span>
+      </div>
+    </div>
+    <div class="hud-right">
+      <div class="hud-ball">
+        <span id="hud-ball-label">BALL 1/3</span>
+        <div class="tilt-pips" aria-label="Tilt meter">
+          <span class="tilt-pip" id="tilt-pip-1"></span>
+          <span class="tilt-pip" id="tilt-pip-2"></span>
+          <span class="tilt-pip" id="tilt-pip-3"></span>
+        </div>
+      </div>
+      <button type="button" id="btn-mute" class="icon-btn" aria-label="Toggle sound">
+        <span id="mute-icon" aria-hidden="true">SFX</span>
+      </button>
+      <button type="button" id="btn-menu" class="icon-btn" aria-label="Open menu">
+        <span aria-hidden="true">&#9776;</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Center floating action banner -->
+  <div id="banner" class="banner hidden" role="status" aria-live="assertive"></div>
+
+  <!-- Mid-height side-nudge edge touch zones -->
+  <button type="button" id="zone-nudge-l" class="nudge-zone nudge-zone-l hidden" aria-label="Nudge left"></button>
+  <button type="button" id="zone-nudge-r" class="nudge-zone nudge-zone-r hidden" aria-label="Nudge right"></button>
+
+  <!-- Right-side plunger lane drag strip + 12-segment visual power bar (ZERO percentage text) -->
+  <div id="plunger-ui" class="plunger-ui hidden">
+    <div class="plunger-bar" id="plunger-bar" role="meter" aria-label="Plunger power" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0">
+      <span class="pseg" data-seg="11"></span>
+      <span class="pseg" data-seg="10"></span>
+      <span class="pseg" data-seg="9"></span>
+      <span class="pseg" data-seg="8"></span>
+      <span class="pseg" data-seg="7"></span>
+      <span class="pseg" data-seg="6"></span>
+      <span class="pseg" data-seg="5"></span>
+      <span class="pseg" data-seg="4"></span>
+      <span class="pseg" data-seg="3"></span>
+      <span class="pseg" data-seg="2"></span>
+      <span class="pseg" data-seg="1"></span>
+      <span class="pseg" data-seg="0"></span>
+    </div>
+    <button type="button" id="zone-plunger" class="plunger-touch" aria-label="Pull and release plunger">
+      <span class="plunger-glyph" aria-hidden="true">&#8595;</span>
+    </button>
+  </div>
+
+  <!-- Round bottom-left & bottom-right corner flipper buttons (multi-touch) -->
+  <div id="flipper-controls" class="flipper-controls hidden">
+    <button type="button" id="btn-flip-l" class="flip-btn flip-btn-l" aria-label="Left flippers">L</button>
+    <button type="button" id="btn-flip-r" class="flip-btn flip-btn-r" aria-label="Right flippers">R</button>
+  </div>
+
+  <!-- Table picker overlay (live 3D cabinet visible behind) -->
+  <section id="picker-overlay" class="picker-overlay">
+    <div class="picker-head">
+      <div class="brand">
+        <h1>Twin-Deck Flipper</h1>
+        <span class="preview-pill">PREVIEW</span>
+      </div>
+      <p class="credit">Newborg Game Labs &middot; v0.1.0</p>
+    </div>
+
+    <div class="picker-bottom">
+      <div id="table-cards" class="table-cards" role="listbox" aria-label="Select table"></div>
+      <div class="picker-actions">
+        <div class="player-select" role="group" aria-label="Human players">
+          <button type="button" class="pcount-btn active" data-players="1">1P</button>
+          <button type="button" class="pcount-btn" data-players="2">2P</button>
+          <button type="button" class="pcount-btn" data-players="3">3P</button>
+          <button type="button" class="pcount-btn" data-players="4">4P</button>
+        </div>
+        <button type="button" id="btn-play" class="btn-primary">PLAY</button>
+        <button type="button" id="btn-picker-menu" class="icon-btn" aria-label="Settings and high scores">&#9776;</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pass-and-play card -->
+  <div id="pass-card" class="center-card hidden">
+    <div class="card-panel">
+      <span id="pass-dot" class="player-dot" aria-hidden="true"></span>
+      <h2 id="pass-title">PASS TO PLAYER 2</h2>
+      <p id="pass-score" class="card-sub">0</p>
+      <p class="card-hint">Press either flipper to continue</p>
+      <button type="button" id="btn-pass-go" class="btn-primary">READY</button>
+    </div>
+  </div>
+
+  <!-- Bonus tally card -->
+  <div id="bonus-card" class="center-card hidden">
+    <div class="card-panel">
+      <h2 id="bonus-title">BONUS</h2>
+      <div id="bonus-lines" class="bonus-lines"></div>
+      <div id="bonus-total" class="bonus-total">0</div>
+      <p class="card-hint">Hold both flippers to skip</p>
+    </div>
+  </div>
+
+  <!-- Game Over card -->
+  <div id="gameover-card" class="center-card hidden">
+    <div class="card-panel">
+      <h2>GAME OVER</h2>
+      <p id="gameover-score" class="bonus-total">0</p>
+      <div class="card-actions">
+        <button type="button" id="btn-replay" class="btn-primary">PLAY AGAIN</button>
+        <button type="button" id="btn-to-tables" class="btn-secondary">TABLES</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- High Score Initials Entry Modal -->
+  <dialog id="dlg-initials" aria-labelledby="dlg-initials-title" closedby="none">
+    <h1 id="dlg-initials-title">NEW HIGH SCORE</h1>
+    <p id="initials-score" class="bonus-total">0</p>
+    <form id="form-initials" method="dialog">
+      <label class="sr-only" for="initials-input">Three letter initials</label>
+      <input id="initials-input" class="initials-input" maxlength="3" pattern="[A-Za-z0-9]{1,3}" autocomplete="off" value="ACE" autofocus>
+      <button type="submit" class="btn-primary">SAVE</button>
+    </form>
+  </dialog>
+
+  <!-- Pause / Settings Menu Modal -->
+  <dialog id="dlg-menu" aria-labelledby="dlg-menu-title" closedby="any">
+    <h1 id="dlg-menu-title">Menu</h1>
+    <div class="menu-stack">
+      <button type="button" id="menu-resume" class="btn-primary" autofocus>Resume</button>
+      <button type="button" id="menu-restart" class="btn-secondary">Restart Game</button>
+      <button type="button" id="menu-tables" class="btn-secondary">Tables</button>
+      <div class="menu-row">
+        <span>Theme</span>
+        <div class="seg-group" role="group" aria-label="Theme">
+          <button type="button" class="seg-btn" data-theme="auto">Auto</button>
+          <button type="button" class="seg-btn" data-theme="light">Light</button>
+          <button type="button" class="seg-btn" data-theme="dark">Dark</button>
+        </div>
+      </div>
+      <div class="menu-row">
+        <span>Sound</span>
+        <button type="button" id="menu-sound" class="btn-secondary">On</button>
+      </div>
+      <div class="menu-row">
+        <span>Quality</span>
+        <div class="seg-group" role="group" aria-label="Quality">
+          <button type="button" class="seg-btn" data-quality="auto">Auto</button>
+          <button type="button" class="seg-btn" data-quality="high">High</button>
+          <button type="button" class="seg-btn" data-quality="low">Low</button>
+        </div>
+      </div>
+      <div class="menu-hs">
+        <h2>Top Scores</h2>
+        <ol id="menu-hs-list" class="hs-list"></ol>
+      </div>
+      <p class="about-line">Newborg Game Labs &middot; v0.1.0 &middot; <span id="backend-pill">GPU</span></p>
+    </div>
+    <form method="dialog" class="menu-close">
+      <button class="btn-secondary" value="close">Close</button>
+    </form>
+  </dialog>
+
+  <div id="fatal-overlay" class="center-card hidden">
+    <div class="card-panel">
+      <h2>Renderer Unavailable</h2>
+      <p id="fatal-msg" class="card-sub"></p>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
