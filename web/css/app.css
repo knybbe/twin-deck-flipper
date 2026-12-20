@@ -678,3 +678,42 @@ dialog h2 {
     animation: none;
   }
 }
+
+
+/* Keep right HUD controls on one clean row and keep banner clear of HUD on narrow phones */
+.hud-right {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.hud-ball {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .hud {
+    gap: 0.35rem;
+    padding: calc(0.38rem + var(--safe-t)) calc(0.45rem + var(--safe-r)) 0.25rem calc(0.45rem + var(--safe-l));
+  }
+  .hud-left {
+    gap: 0.3rem;
+  }
+  .hud-right {
+    gap: 0.28rem;
+  }
+  .hud-score {
+    font-size: 1.12rem;
+    padding: 0.1rem 0.48rem;
+  }
+  .hud-ball {
+    padding: 0.18rem 0.4rem;
+    font-size: 0.65rem;
+  }
+  .icon-btn {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+    padding: 0 0.45rem;
+    font-size: 0.72rem;
+  }
+  .banner {
+    inset-block-start: calc(5.3rem + var(--safe-t));
+  }
+}
