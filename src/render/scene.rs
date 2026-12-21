@@ -96,6 +96,8 @@ pub enum StaticMeshId {
     RampFloor(usize),
     RampRails(usize),
     Insert(usize),
+    GateFrame(usize),
+    GateLoop(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -570,18 +572,25 @@ pub fn build_frame_scene(
                     cast_shadow: sink < 0.7,
                 });
             }
-            PropKind::IcicleStandup | PropKind::AssayStandup | PropKind::HazardStandup => {
+            PropKind::IcicleStandup | PropKind::AssayStandup | PropKind::HazardStandup | PropKind::BonusStandup => {
                 let col_rgb = match prop.kind {
                     PropKind::IcicleStandup => [0.58, 0.94, 1.0, 1.0],
                     PropKind::AssayStandup => [1.0, 0.84, 0.32, 1.0],
+                    PropKind::BonusStandup => [
+                        pal.accent[0] * 0.55 + 0.45,
+                        pal.accent[1] * 0.55 + 0.45,
+                        pal.accent[2] * 0.55 + 0.45,
+                        1.0,
+                    ],
                     _ => [1.0, 0.68, 0.05, 1.0],
                 };
-                let em = [col_rgb[0] * (0.28 + 1.5 * flash) * tilt_dim, col_rgb[1] * (0.28 + 1.5 * flash) * tilt_dim, col_rgb[2] * (0.28 + 1.5 * flash) * tilt_dim];
+                let base_em = if prop.kind == PropKind::BonusStandup { 0.46 } else { 0.28 };
+                let em = [col_rgb[0] * (base_em + 1.8 * flash) * tilt_dim, col_rgb[1] * (base_em + 1.8 * flash) * tilt_dim, col_rgb[2] * (base_em + 1.8 * flash) * tilt_dim];
                 let xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.022)) * Mat4::from_scale(Vec3::new(0.044, 0.011, 0.040));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::UnitBox,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(xf, col_rgb, 0.25, 0.22, 0.6, em, 0.0, 0.0, -5.0),
+                    uniforms: make_obj(xf, col_rgb, 0.22, 0.24, 0.72, em, 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
@@ -810,6 +819,55 @@ pub fn build_frame_scene(
 
     // Subtle steam wisps from Sauna Kiuas toy / ember glow
     let _ = TableId::SaunaFrost;
+
+    // 11b. Real visible hinged 3D one-way wire gates (chrome on silver cabinets, brass on brass/gold trim)
+    let is_brass_wire = table.brass_cabinet || table.upper_post_style == PostStyle::Brass;
+    let wire_col = if is_brass_wire {
+        [0.95, 0.78, 0.30, 1.0]
+    } else {
+        [0.92, 0.96, 1.0, 1.0]
+    };
+    let wire_rough = if is_brass_wire { 0.17 } else { 0.12 };
+    for (gi, &gid) in table.handles.gates.iter().enumerate() {
+        let Some(col) = world.collider_by_id(gid) else { continue };
+        let crate::physics::Shape::Segment { a, b, .. } = col.shape else { continue };
+        let deck_z = match col.deck {
+            Deck::Lower => 0.0,
+            Deck::Upper => upper_z_for_table(table.upper_extra_pitch_deg, 0.5 * (a.y + b.y) * 0.5),
+        };
+        let pa = Vec3::new(a.x, 2.0 - a.y, deck_z);
+        let pb = Vec3::new(b.x, 2.0 - b.y, deck_z);
+        let mid = 0.5 * (pa + pb);
+        let dx = pb.x - pa.x;
+        let dy = pb.y - pa.y;
+        let rot_z = dy.atan2(dx);
+        let local_y_x = -rot_z.sin();
+        let local_y_y = rot_z.cos();
+        let swing_sign = if let Some(ad) = col.one_way {
+            let dot = ad.x * local_y_x + (-ad.y) * local_y_y;
+            if dot >= 0.0 { 1.0 } else { -1.0 }
+        } else {
+            1.0
+        };
+        let flash = (col.flash_timer / 0.14).clamp(0.0, 1.0);
+        let em = [wire_col[0] * 0.45 * flash * tilt_dim, wire_col[1] * 0.45 * flash * tilt_dim, wire_col[2] * 0.45 * flash * tilt_dim];
+        let frame_xf = table_xf * Mat4::from_translation(mid) * Mat4::from_rotation_z(rot_z);
+        draws.push(DrawCmd {
+            mesh: StaticMeshId::GateFrame(gi),
+            pass: MaterialKind::Opaque,
+            uniforms: make_obj(frame_xf, wire_col, wire_rough, 0.98, 0.15, [0.0; 3], 0.0, 0.0, -5.0),
+            cast_shadow: true,
+        });
+        let loop_xf = frame_xf
+            * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.050))
+            * Mat4::from_rotation_x(swing_sign * col.gate_angle);
+        draws.push(DrawCmd {
+            mesh: StaticMeshId::GateLoop(gi),
+            pass: MaterialKind::Opaque,
+            uniforms: make_obj(loop_xf, wire_col, wire_rough * 0.85, 0.99, 0.25, em, 0.0, 0.0, -5.0),
+            cast_shadow: true,
+        });
+    }
 
     // 12. High-contrast mirror-chrome balls + contact shadows + subtle motion trails
     for bp in interp.balls_at(1.0) {

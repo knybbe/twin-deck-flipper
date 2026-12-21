@@ -8,7 +8,8 @@ use crate::tables::art::{
     INSERT_ARROW_R_ORBIT, INSERT_ARROW_SCOOP,
 };
 use crate::tables::shell::{
-    build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seg, IdGen,
+    build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seg, wire_gate,
+    IdGen,
 };
 use crate::tables::{MajorShotRef, RulesId, ShotDef, ShotTarget, TableDef, TableHandles, TableId};
 
@@ -19,6 +20,9 @@ pub const INSERT_GOLD_LOCK: u8 = 25;
 pub const INSERT_VARI: u8 = 26;
 pub const INSERT_ASSAY_1: u8 = 27;
 pub const INSERT_ASSAY_2: u8 = 28;
+pub const INSERT_PROSPECTOR_BASE: u8 = 30; // 30..=32
+pub const INSERT_GOLD_VEIN_BASE: u8 = 33; // 33..=36
+pub const INSERT_ASSAY_BONUS_BASE: u8 = 37; // 37..=39
 
 pub const FOOTPRINT: [(f32, f32); 5] = [
     (0.42, 0.10),
@@ -49,7 +53,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.12, 0.18, 0.18, 0.16],
             Deck::Upper,
-            Vec2::new(0.45, 0.05),
+            Vec2::new(-0.95, -0.45),
             PathStyle::Wireform { wires: 3 },
         ),
         TransitPath::new(
@@ -61,7 +65,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.16, 0.09, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Wireform { wires: 2 },
         ),
         // 360 deg helical wireform loop around (0.12, 0.14) -> left inlane
@@ -77,7 +81,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.14, 0.22, 0.20, 0.10, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Helix { turns: 1.0, radius: 0.030 },
         ),
         // VUK pocket lift straight into Vault Chamber
@@ -90,10 +94,10 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.12, 0.16],
             Deck::Upper,
-            Vec2::new(0.55, 0.45),
+            Vec2::new(1.35, -1.08),
             PathStyle::Lift,
         )
-        .with_fixed_duration(0.32),
+        .with_fixed_duration(0.42),
     ];
 
     let cab = build_cabinet(&mut ids, SLING_KICK_SPEED);
@@ -105,6 +109,47 @@ pub fn build() -> TableDef {
     // NO left orbit guide (§2.4): plunge falls directly into Gold Nugget pops A/C -> upper-left flipper!
     let l_orb = left_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.215, false);
     let r_orb = right_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.125);
+    let r_arch_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.608, 0.008), (0.608, 0.078), Vec2::new(-1.0, 0.0));
+
+    // 3 top-arch Prospector Bonus Lanes strictly above Vault Chamber (v0.4.1)
+    // Flush star rollovers keep the curved top arch completely pinch-free above the peaked Vault edge (ny=0.078)
+    let prospector_xs = [0.484f32, 0.560, 0.636];
+    let mut bonus_rollovers = Vec::new();
+    for &lx in &prospector_xs {
+        let sid = ids.sen();
+        lower_sens.push(Sensor::new(
+            sid,
+            Deck::Lower,
+            Shape::Circle {
+                c: n_to_world(lx, 0.044),
+                r: 0.024,
+            },
+            SensorKind::Rollover,
+        ));
+        bonus_rollovers.push(sid);
+    }
+
+    // Upper-left Assay Bonus Standup Bank above spiral orbit (v0.4.1)
+    let assay_bonus_specs: [((f32, f32), (f32, f32)); 3] = [
+        ((0.074, 0.140), (0.098, 0.114)),
+        ((0.106, 0.106), (0.136, 0.085)),
+        ((0.146, 0.079), (0.178, 0.062)),
+    ];
+    let mut bonus_standups = Vec::new();
+    for (i, &(a, b)) in assay_bonus_specs.iter().enumerate() {
+        let cid = ids.col();
+        lower_cols.push(Collider::new(
+            cid,
+            Deck::Lower,
+            Shape::Segment {
+                a: n_to_world(a.0, a.1),
+                b: n_to_world(b.0, b.1),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 30 + i as u8 },
+        ));
+        bonus_standups.push(cid);
+    }
 
     // Mini-deck walls (Vault Chamber + Mine-Shaft): right orbit under edges 0/1; Vault VUK pocket on edge 3!
     let (md_lower, mut upper_cols) = mini_deck_walls(&mut ids, &FOOTPRINT, &[0, 1, 2, 3], &[2]);
@@ -172,9 +217,9 @@ pub fn build() -> TableDef {
             Deck::Lower,
             n_to_world(0.390, 0.300),
             0.030,
-            Vec2::new(0.5, 0.5),
+            Vec2::new(0.40, 0.40),
         )
-        .with_v_cap(4.5)
+        .with_v_cap(3.3)
         .with_route(vuk_id),
     );
 
@@ -233,9 +278,9 @@ pub fn build() -> TableDef {
             Deck::Lower,
             n_to_world(0.700, 0.550),
             0.030,
-            Vec2::new(-2.4, -1.1),
+            Vec2::new(-1.75, -0.80),
         )
-        .with_v_cap(2.6),
+        .with_v_cap(1.95),
     );
 
     // Dynamite drops x3 facing right, backed by left outer wall (x=0.050, ny 0.57/0.60/0.63)
@@ -277,7 +322,7 @@ pub fn build() -> TableDef {
             thick: 0.014,
         },
         SensorKind::Kickback {
-            vel: Vec2::new(0.15, -5.2),
+            vel: Vec2::new(0.12, -3.65),
             armed: true,
         },
     ));
@@ -312,10 +357,37 @@ pub fn build() -> TableDef {
             Deck::Upper,
             n_to_world(0.780, 0.160),
             0.030,
-            Vec2::new(-1.8, -0.55),
+            Vec2::new(-1.15, 0.50),
         )
-        .with_v_cap(2.6),
+        .with_v_cap(1.95),
     );
+
+    // Brass one-way wire gates at Mine-Shaft ramp exit (sweeps LEFT across Assay & Gold-Vein!) & Vault VUK exit (aims under gate into Gold Lock!) (v0.4.1)
+    let mine_exit_gate = wire_gate(&mut ids, &mut upper_cols, Deck::Upper, (0.700, 0.104), (0.700, 0.158), Vec2::new(-1.0, 0.0));
+    let vuk_exit_gate = wire_gate(&mut ids, &mut upper_cols, Deck::Upper, (0.456, 0.210), (0.456, 0.295), Vec2::new(1.0, 0.0));
+
+    // 4 Gold-Vein Upper Bonus Targets inside Vault Chamber (v0.4.1)
+    let gold_vein_specs: [((f32, f32), (f32, f32)); 4] = [
+        ((0.415, 0.155), (0.445, 0.125)),
+        ((0.646, 0.114), (0.684, 0.114)),
+        ((0.382, 0.245), (0.382, 0.285)),
+        ((0.840, 0.235), (0.840, 0.280)),
+    ];
+    let mut bonus_upper_targets = Vec::new();
+    for (i, &(a, b)) in gold_vein_specs.iter().enumerate() {
+        let cid = ids.col();
+        upper_cols.push(Collider::new(
+            cid,
+            Deck::Upper,
+            Shape::Segment {
+                a: n_to_world(a.0, a.1),
+                b: n_to_world(b.0, b.1),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 40 + i as u8 },
+        ));
+        bonus_upper_targets.push(cid);
+    }
 
     // Assay standups x2 facing down at (0.50, 0.13) and (0.58, 0.13)
     let mut upper_standups = Vec::new();
@@ -333,6 +405,8 @@ pub fn build() -> TableDef {
         ));
         upper_standups.push(cid);
     }
+
+    let gates = vec![cab.shooter_gate_id, r_arch_gate, mine_exit_gate, vuk_exit_gate];
 
     let gold = hex_rgb(0xFFD84A);
     let orange = hex_rgb(0xFF9F2E);
@@ -360,6 +434,43 @@ pub fn build() -> TableDef {
             rot: 0.0,
             shape: InsertShape::Circle,
             color: hex_rgb(0xFF453A),
+        });
+    }
+    let emerald_hi = hex_rgb(0x3EFFA8);
+    for (i, &lx) in prospector_xs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_PROSPECTOR_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: lx,
+            ny: 0.048,
+            radius: 0.018,
+            rot: 0.0,
+            shape: InsertShape::Circle,
+            color: gold,
+        });
+    }
+    for (i, &(a, b)) in gold_vein_specs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_GOLD_VEIN_BASE + i as u8,
+            deck: Deck::Upper,
+            nx: 0.5 * (a.0 + b.0) + if i == 2 { 0.022 } else if i == 3 { -0.022 } else { 0.0 },
+            ny: 0.5 * (a.1 + b.1) + if i <= 1 { 0.020 } else { 0.0 },
+            radius: 0.014,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: emerald_hi,
+        });
+    }
+    for (i, &(a, b)) in assay_bonus_specs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_ASSAY_BONUS_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: 0.5 * (a.0 + b.0) + 0.022,
+            ny: 0.5 * (a.1 + b.1) + 0.016,
+            radius: 0.014,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: orange,
         });
     }
 
@@ -490,6 +601,59 @@ pub fn build() -> TableDef {
             idx: i as u8,
         });
     }
+    for (i, &lx) in prospector_xs.iter().enumerate() {
+        props.push(PropDef {
+            kind: PropKind::IslandGate,
+            deck: Deck::Lower,
+            nx: lx,
+            ny: 0.048,
+            z_off: 0.0,
+            rot: 0.0,
+            scale: 0.90,
+            insert_id: INSERT_PROSPECTOR_BASE + i as u8,
+            collider_id: None,
+            sensor_id: Some(bonus_rollovers[i]),
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
+    for (i, &(a, b)) in gold_vein_specs.iter().enumerate() {
+        let rot = (-(b.1 - a.1) * 2.0).atan2(b.0 - a.0);
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Upper,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1),
+            z_off: 0.0,
+            rot,
+            scale: 0.85,
+            insert_id: INSERT_GOLD_VEIN_BASE + i as u8,
+            collider_id: Some(bonus_upper_targets[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
+    for (i, &(a, b)) in assay_bonus_specs.iter().enumerate() {
+        let rot = (-(b.1 - a.1) * 2.0).atan2(b.0 - a.0);
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Lower,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1),
+            z_off: 0.0,
+            rot,
+            scale: 0.85,
+            insert_id: INSERT_ASSAY_BONUS_BASE + i as u8,
+            collider_id: Some(bonus_standups[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: 4 + i as u8,
+        });
+    }
     props.push(PropDef {
         kind: PropKind::KickbackPost,
         deck: Deck::Lower,
@@ -555,6 +719,9 @@ pub fn build() -> TableDef {
         ShotDef { name: "gold_lock", kind: ShotTarget::Hole(gold_lock_hole) },
         ShotDef { name: "assay_standups", kind: ShotTarget::AnyCollider(upper_standups.clone()) },
         ShotDef { name: "slingshots", kind: ShotTarget::AnyCollider(cab.sling_ids.clone()) },
+        ShotDef { name: "prospector_lanes", kind: ShotTarget::AnySensor(bonus_rollovers.clone()) },
+        ShotDef { name: "gold_vein_targets", kind: ShotTarget::AnyCollider(bonus_upper_targets.clone()) },
+        ShotDef { name: "assay_bonus_bank", kind: ShotTarget::AnyCollider(bonus_standups.clone()) },
     ];
 
     TableDef {
@@ -644,6 +811,11 @@ pub fn build() -> TableDef {
             vari_collider: Some(vari_id),
             cart_lane_sensor: None,
             beacon_sensor: None,
+            bonus_standups,
+            bonus_rollovers,
+            bonus_upper_targets,
+            bonus_upper_lane: None,
+            gates,
             skill_rollover_sensor: None,
         },
     }

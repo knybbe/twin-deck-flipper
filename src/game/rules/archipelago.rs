@@ -20,12 +20,23 @@ pub fn objective(prog: &PlayerProgress) -> String {
     }
 }
 
+fn advance_island_gate(prog: &mut PlayerProgress, out: &mut RuleOut) {
+    if prog.island_bonus_chain < 5 {
+        prog.island_bonus_chain += 1;
+        out.callout = Some((format!("ISLAND GATE {}X!", prog.island_bonus_chain), 3, 1.7));
+        out.sfx.push(SfxEvent::center(SfxKind::ChimeHigh));
+    }
+}
+
 fn advance_island(prog: &mut PlayerProgress, scoring: &ScoringState, out: &mut RuleOut) {
     let n = (prog.island_idx + 1) as u64;
     out.score += scoring.award(100_000 * n);
     prog.islands_lit_count_bonus += 1;
     prog.island_sub_hits = 0;
     prog.island_idx = (prog.island_idx + 1) % 6;
+    if prog.island_bonus_chain < 5 {
+        prog.island_bonus_chain += 1;
+    }
     out.callout = Some((ISLAND_LABELS[prog.island_idx as usize].to_string(), 3, 1.9));
     out.sfx.push(SfxEvent::center(SfxKind::BellToll));
 }
@@ -72,6 +83,27 @@ pub fn handle_event(
                 scoring.targets_hit += 1;
                 out.score += scoring.award(15_000);
                 out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 1.0));
+                return out;
+            }
+            if let Some(hi) = table.handles.bonus_upper_targets.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(12_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 1.0));
+                if hi < 3 {
+                    prog.harbor_bonus_hit[hi] = true;
+                    if prog.harbor_bonus_hit.iter().all(|&x| x) {
+                        prog.harbor_bonus_hit = [false; 3];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        advance_island_gate(prog, &mut out);
+                        if out.callout.is_none() {
+                            out.callout = Some(("HARBOR BONUS 50K!".to_string(), 3, 1.7));
+                        }
+                        out.sfx.push(SfxEvent::center(SfxKind::BellToll));
+                    } else {
+                        out.callout = Some(("HARBOR BONUS 12K!".to_string(), 1, 1.0));
+                    }
+                }
                 return out;
             }
             let Some(col) = table
@@ -168,6 +200,22 @@ pub fn handle_event(
                         out.sfx.push(SfxEvent::center(SfxKind::BellToll));
                     }
                 }
+            } else if let Some(ci) = table.handles.bonus_rollovers.iter().position(|&s| s == sensor) {
+                out.score += scoring.award(5_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.9));
+                if ci < 4 {
+                    prog.compass_lit[ci] = true;
+                    if prog.compass_lit.iter().all(|&x| x) {
+                        prog.compass_lit = [false; 4];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        advance_island_gate(prog, &mut out);
+                        if out.callout.is_none() {
+                            out.callout = Some(("COMPASS BONUS 50K!".to_string(), 3, 1.8));
+                        }
+                        out.sfx.push(SfxEvent::center(SfxKind::BellToll));
+                    }
+                }
             } else if sensor == table.handles.right_orbit_sensor {
                 scoring.ramps_orbits += 1;
                 out.score += scoring.award(12_000);
@@ -231,7 +279,9 @@ pub fn tick_timers(table: &TableDef, prog: &mut PlayerProgress, dt: f32) -> Vec<
 pub fn rotate_lanes(prog: &mut PlayerProgress, right: bool) {
     if right {
         prog.abcd_lit.rotate_right(1);
+        prog.compass_lit.rotate_right(1);
     } else {
         prog.abcd_lit.rotate_left(1);
+        prog.compass_lit.rotate_left(1);
     }
 }

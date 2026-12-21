@@ -113,12 +113,12 @@ fn physics_soak_all_four_tables() {
         world.spawn_ball(SpawnPoint::Pos {
             deck: Deck::Lower,
             pos: n_to_world(0.36, 0.60),
-            vel: Vec2::new(0.4, -1.8),
+            vel: Vec2::new(0.30, -1.35),
         });
         world.spawn_ball(SpawnPoint::Pos {
             deck: Deck::Upper,
             pos: n_to_world(0.45, 0.24),
-            vel: Vec2::new(0.5, -0.6),
+            vel: Vec2::new(0.38, -0.45),
         });
         game.multiball.start(3, world.balls.len());
         game.multiball.pending_spawns = 0;
@@ -147,7 +147,7 @@ fn physics_soak_all_four_tables() {
                 world.spawn_ball(SpawnPoint::Pos {
                     deck: Deck::Lower,
                     pos: n_to_world(ramp_nx, 0.505),
-                    vel: Vec2::new(0.0, -3.5),
+                    vel: Vec2::new(0.0, -2.6),
                 });
             }
 
@@ -213,7 +213,7 @@ fn physics_soak_all_four_tables() {
                 world.spawn_ball(SpawnPoint::Pos {
                     deck: if (tick / 180) % 2 == 0 { Deck::Upper } else { Deck::Lower },
                     pos: if (tick / 180) % 2 == 0 { n_to_world(0.45, 0.23) } else { n_to_world(0.45, 0.65) },
-                    vel: Vec2::new(((tick as f32) * 0.3).sin() * 1.1, -1.5),
+                    vel: Vec2::new(((tick as f32) * 0.3).sin() * 0.85, -1.1),
                 });
             }
 

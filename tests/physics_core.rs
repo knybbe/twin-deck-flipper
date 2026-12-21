@@ -89,7 +89,7 @@ fn upper_deck_transit_and_return_rail() {
     world.spawn_ball(SpawnPoint::Pos {
         deck: Deck::Lower,
         pos: n_to_world(0.41, 0.485),
-        vel: Vec2::new(0.0, -3.4),
+        vel: Vec2::new(0.0, -2.6),
     });
 
     let mut reached_upper = false;
@@ -108,7 +108,7 @@ fn upper_deck_transit_and_return_rail() {
     world.spawn_ball(SpawnPoint::Pos {
         deck: Deck::Upper,
         pos: n_to_world(0.625, 0.410),
-        vel: Vec2::new(0.0, 1.2),
+        vel: Vec2::new(0.0, 0.9),
     });
     let mut returned_lower = false;
     for _ in 0..180 {

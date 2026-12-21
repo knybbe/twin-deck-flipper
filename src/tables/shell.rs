@@ -128,6 +128,7 @@ pub struct CabinetBuild {
     pub sensors: Vec<Sensor>,
     pub drain_sensor: u32,
     pub plunger_gate_sensor: u32,
+    pub shooter_gate_id: u32,
     pub sling_ids: Vec<u32>,
 }
 
@@ -181,9 +182,14 @@ pub fn build_cabinet(ids: &mut IdGen, sling_kick: f32) -> CabinetBuild {
     ));
 
     // One-way plunger exit gate straight across mouth at x = 0.885
-    let mut gate = seg(ids, Deck::Lower, (0.885, 0.2425), (0.885, 0.107), 0.004, ColliderKind::Gate);
-    gate.one_way = Some(Vec2::new(-1.0, 0.0));
-    cols.push(gate);
+    let shooter_gate_id = wire_gate(
+        ids,
+        &mut cols,
+        Deck::Lower,
+        (0.885, 0.2425),
+        (0.885, 0.107),
+        Vec2::new(-1.0, 0.0),
+    );
 
     // Symmetric inlane/outlane dividers (0.118 / 0.782), flush inlane guides, and slingshots
     for sign_mir in [false, true] {
@@ -284,8 +290,25 @@ pub fn build_cabinet(ids: &mut IdGen, sling_kick: f32) -> CabinetBuild {
         sensors: sens,
         drain_sensor: drain_id,
         plunger_gate_sensor: pgate_id,
+        shooter_gate_id,
         sling_ids,
     }
+}
+
+/// Real hinged 3D one-way wire gate segment allowing passage along `allow_dir`.
+pub fn wire_gate(
+    ids: &mut IdGen,
+    cols: &mut Vec<Collider>,
+    deck: Deck,
+    a: (f32, f32),
+    b: (f32, f32),
+    allow_dir: Vec2,
+) -> u32 {
+    let mut gate = seg(ids, deck, a, b, 0.004, ColliderKind::Gate);
+    gate.one_way = Some(allow_dir.normalized());
+    let gid = gate.id;
+    cols.push(gate);
+    gid
 }
 
 /// Shared left orbit helper (§1.7): inner guide at `x = 0.105` (`ny = start_ny..0.40`),

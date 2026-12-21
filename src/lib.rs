@@ -226,6 +226,11 @@ mod wasm_entry {
     }
 
     #[wasm_bindgen]
+    pub fn tdf_set_ball_speed(mode: String) {
+        with_engine(|e| e.app.set_ball_speed(&mode));
+    }
+
+    #[wasm_bindgen]
     pub fn tdf_submit_initials(initials: String) {
         let chars: Vec<char> = initials
             .to_uppercase()

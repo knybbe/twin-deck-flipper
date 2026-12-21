@@ -72,6 +72,43 @@ pub fn handle_event(
                 }
                 return out;
             }
+            if let Some(bi) = table.handles.bonus_standups.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(10_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.95));
+                if bi < 3 {
+                    prog.sauna_upper_bonus[bi] = true;
+                    if prog.sauna_upper_bonus.iter().all(|&x| x) {
+                        prog.sauna_upper_bonus = [false; 3];
+                        out.score += scoring.award(35_000);
+                        out.callout = Some(("UPPER BONUS 35K!".to_string(), 2, 1.6));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    } else {
+                        out.callout = Some(("UPPER BONUS 10K!".to_string(), 1, 1.0));
+                    }
+                }
+                return out;
+            }
+            if let Some(fi) = table.handles.bonus_upper_targets.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(12_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 1.0));
+                if fi < 3 {
+                    prog.frost_bonus_hit[fi] = true;
+                    if prog.frost_bonus_hit.iter().all(|&x| x) {
+                        prog.frost_bonus_hit = [false; 3];
+                        let next_idx = (scoring.mult_step + 1).min(crate::game::scoring::MULT_LADDER.len() - 1);
+                        let next_m = crate::game::scoring::MULT_LADDER[next_idx];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        out.callout = Some((format!("FROST BONUS {}X!", next_m), 3, 1.8));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    } else {
+                        out.callout = Some(("FROST BONUS 12K!".to_string(), 1, 1.0));
+                    }
+                }
+                return out;
+            }
             let Some(col) = table
                 .lower
                 .colliders
@@ -161,6 +198,22 @@ pub fn handle_event(
                     deck,
                     color: [0.60, 0.93, 1.0],
                     intensity: 1.4,
+                    id: *fx_id,
+                });
+            } else if Some(sensor) == table.handles.bonus_upper_lane {
+                prog.aurora_count += 1;
+                let pts = if prog.frost_bonus_hit.iter().any(|&x| x) { 50_000 } else { 25_000 };
+                out.score += scoring.award(pts);
+                out.callout = Some((format!("AURORA BONUS {}K!", pts / 1_000), 3, 1.6));
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 1.0));
+                *fx_id += 1;
+                out.fx.push(FxEvent {
+                    kind: FxKind::SteamBurst,
+                    nx: pos.x,
+                    ny: pos.y * 0.5,
+                    deck,
+                    color: [0.39, 1.0, 0.72],
+                    intensity: 1.5,
                     id: *fx_id,
                 });
             } else if sensor == table.handles.left_orbit_sensor || sensor == table.handles.right_orbit_sensor {

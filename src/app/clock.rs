@@ -27,6 +27,8 @@ pub struct App {
     pub shake_pos: [f32; 2],
     pub freeze_time: Option<f32>,
     pub speed_mul: u32,
+    pub ball_speed_mode: &'static str,
+    pub ball_speed_scale: f32,
     pub last_aspect: f32,
     pub hud_dirty: bool,
     pub table_dirty: bool,
@@ -75,6 +77,8 @@ impl App {
             shake_pos: [0.0; 2],
             freeze_time: None,
             speed_mul: 1,
+            ball_speed_mode: "standard",
+            ball_speed_scale: 1.0,
             last_aspect: 16.0 / 9.0,
             hud_dirty: true,
             table_dirty: true,
@@ -135,6 +139,17 @@ impl App {
             self.env_cache = EnvMapData::generate(self.table.id, self.is_dark());
             self.env_dirty = true;
         }
+    }
+
+    pub fn set_ball_speed(&mut self, mode: &str) {
+        if mode.eq_ignore_ascii_case("fast") {
+            self.ball_speed_mode = "fast";
+            self.ball_speed_scale = 1.35;
+        } else {
+            self.ball_speed_mode = "standard";
+            self.ball_speed_scale = 1.0;
+        }
+        self.hud_dirty = true;
     }
 
     pub fn set_table(&mut self, id: TableId) {
@@ -213,9 +228,9 @@ impl App {
 
     pub fn step_frame(&mut self, dt_secs: f32) -> Vec<SfxEvent> {
         let dt_clamped = dt_secs.clamp(0.0, 0.1);
-        self.accumulator += dt_clamped;
+        self.accumulator += dt_clamped * self.ball_speed_scale;
         let mut ticks = 0u32;
-        let max_ticks = 4 * self.speed_mul.clamp(1, 8);
+        let max_ticks = 6 * self.speed_mul.clamp(1, 8);
         let mut all_events = Vec::new();
 
         while self.accumulator >= DT_TICK && ticks < max_ticks {
@@ -373,7 +388,7 @@ impl App {
         let s = &self.world.stats;
         let art_loaded = self.art[self.table.id.index()].is_some();
         format!(
-            r#"{{"table":"{}","phase":"{:?}","artLoaded":{},"score":{},"ball":{},"player":{},"players":{},"mult":{},"tilt":"{:?}","ballSave":{},"multiball":{},"paused":{},"droppedTicks":{},"objective":"{}","stats":{{"tunnels":{},"containFixes":{},"underDeck":{},"watchdogKicks":{},"cradles":{}}},"rects":{{"flippers":{},"slings":{},"plungerTip":{}}},"balls":[{}]}}"#,
+            r#"{{"table":"{}","phase":"{:?}","artLoaded":{},"score":{},"ball":{},"player":{},"players":{},"mult":{},"ballSpeed":"{}","tilt":"{:?}","ballSave":{},"multiball":{},"paused":{},"droppedTicks":{},"objective":"{}","stats":{{"tunnels":{},"containFixes":{},"underDeck":{},"watchdogKicks":{},"cradles":{}}},"rects":{{"flippers":{},"slings":{},"plungerTip":{}}},"balls":[{}]}}"#,
             self.table.id.slug(),
             self.game.phase,
             art_loaded,
@@ -382,6 +397,7 @@ impl App {
             self.game.current_player + 1,
             self.game.players.len(),
             self.game.scoring.eff_mult(),
+            self.ball_speed_mode,
             self.game.tilt.level(),
             self.game.ball_save.is_active(),
             self.game.multiball.active,

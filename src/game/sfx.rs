@@ -30,6 +30,8 @@ pub enum SfxKind {
     VaultCrack,
     VaultOpen,
     Rollover,
+    GateClink,
+    BonusPing,
 }
 
 #[derive(Clone, Copy, Debug)]

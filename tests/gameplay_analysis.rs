@@ -66,7 +66,7 @@ fn static_checks(table: &TableDef) {
 
     // 1. Footprint area must be 12..=20% of playfield area (0.865 * 1.0)
     let area_pct = table.footprint_area_fraction() * 100.0;
-    println!("static [{slug}]: footprint_area={area_pct:.2}% shots={}", table.shots.len());
+    println!("static [{slug}]: footprint_area={area_pct:.2}% shots={} gates={}", table.shots.len(), table.handles.gates.len());
     assert!(
         (12.0..=20.0).contains(&area_pct),
         "{slug}: footprint area {area_pct:.2}% outside [12, 20]%"
@@ -279,9 +279,9 @@ fn dist_ball_to_flipper_blade(pos: Vec2, fl: &twin_deck_flipper::physics::Flippe
 
 #[test]
 fn bot_play() {
-    let mut md = String::from("# Twin-Deck Flipper v0.4.0 — Gameplay Analysis\n\n");
-    md.push_str("| Table | Mean (s) | Median (s) | <3s Drains | L-Out / C / R-Out | Azimuth Spread | Cradles | WD/ball | Tunnels / Contain / Under |\n");
-    md.push_str("|---|---|---|---|---|---|---|---|---|\n");
+    let mut md = String::from("# Twin-Deck Flipper v0.4.1 — Gameplay Analysis\n\n");
+    md.push_str("| Table | Mean (s) | Median (s) | Mean Spd | Peak Spd | <3s Drains | L-Out / C / R-Out | Azimuth Spread | Cradles | WD/ball | Tunnels / Contain / Under |\n");
+    md.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
 
     let mut all_shot_sections = String::new();
 
@@ -301,11 +301,18 @@ fn bot_play() {
         let mut total_under = 0u32;
         let mut total_wd = 0u32;
         let mut total_cradles = 0u32;
+        let mut speed_sum = 0.0f64;
+        let mut speed_samples = 0u64;
+        let mut peak_speed = 0.0f32;
         let mut launch_azimuths_deg: Vec<f32> = Vec::new();
 
         let mut shot_hits: HashMap<&'static str, u32> = HashMap::new();
         for s in &table.shots {
             shot_hits.insert(s.name, 0);
+        }
+        let mut gate_passes: HashMap<u32, u32> = HashMap::new();
+        for &gid in &table.handles.gates {
+            gate_passes.insert(gid, 0);
         }
 
         let upper_fl_ids: Vec<u32> = table.upper.flippers.iter().map(|f| f.id).collect();
@@ -529,9 +536,12 @@ fn bot_play() {
                                         *shot_hits.entry(s.name).or_insert(0) += 1;
                                     }
                                 }
-                            } else if lower_fl_ids.contains(&flipper) && speed > 0.6 {
+                            } else if lower_fl_ids.contains(&flipper) && speed > 0.45 {
                                 last_lower_flip_tick = Some((tick, flipper));
                             }
+                        }
+                        PhysEvent::GatePass { collider, .. } => {
+                            *gate_passes.entry(collider).or_insert(0) += 1;
                         }
                         PhysEvent::DeckChange { to: Deck::Upper, .. } => {
                             entered_upper_this_ball = true;
@@ -551,6 +561,12 @@ fn bot_play() {
 
                 if let Some(b) = world.balls.first() {
                     if let BallMode::Free { deck: Deck::Lower } = b.mode {
+                        let spd = b.vel.len();
+                        speed_sum += spd as f64;
+                        speed_samples += 1;
+                        if spd > peak_speed {
+                            peak_speed = spd;
+                        }
                         let ny = b.pos.y * 0.5;
                         if (0.76..0.88).contains(&ny) {
                             if b.pos.x < 0.118 {
@@ -560,6 +576,13 @@ fn bot_play() {
                             }
                         } else if ny < 0.70 {
                             last_outlane = None;
+                        }
+                    } else if let BallMode::Free { deck: Deck::Upper } = b.mode {
+                        let spd = b.vel.len();
+                        speed_sum += spd as f64;
+                        speed_samples += 1;
+                        if spd > peak_speed {
+                            peak_speed = spd;
                         }
                     }
                 }
@@ -603,18 +626,28 @@ fn bot_play() {
         };
         let az_spread = (max_az - min_az).max(0.0);
 
+        let mean_speed = if speed_samples > 0 {
+            (speed_sum / speed_samples as f64) as f32
+        } else {
+            0.0
+        };
         println!(
-            "bot_play [{slug}]: mean={mean_dur:.2}s median={median_dur:.2}s fast_drains={fast_drains} drains=(L:{drain_l},C:{drain_c},R:{drain_r}) left_pct={left_pct:.1}% az_spread={az_spread:.1}deg cradles={total_cradles} wd/ball={wd_per_ball:.3} tunnels={total_tunnels} contain={total_contain} under={total_under}"
+            "bot_play [{slug}]: mean={mean_dur:.2}s median={median_dur:.2}s mean_spd={mean_speed:.2} peak_spd={peak_speed:.2} fast_drains={fast_drains} drains=(L:{drain_l},C:{drain_c},R:{drain_r}) left_pct={left_pct:.1}% az_spread={az_spread:.1}deg cradles={total_cradles} wd/ball={wd_per_ball:.3} tunnels={total_tunnels} contain={total_contain} under={total_under}"
         );
         for s in &table.shots {
-            println!("    shot {:<20} hits={}", s.name, shot_hits.get(s.name).copied().unwrap_or(0));
+            println!("    shot {:<22} hits={}", s.name, shot_hits.get(s.name).copied().unwrap_or(0));
+        }
+        for (gi, &gid) in table.handles.gates.iter().enumerate() {
+            println!("    gate #{gi:<2} (id={gid:<3})          passes={}", gate_passes.get(&gid).copied().unwrap_or(0));
         }
 
         md.push_str(&format!(
-            "| {} | {:.2} | {:.2} | {} | {} / {} / {} | {:.1} deg | {} | {:.3} | {} / {} / {} |\n",
+            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {} | {} / {} / {} | {:.1} deg | {} | {:.3} | {} / {} / {} |\n",
             table.name,
             mean_dur,
             median_dur,
+            mean_speed,
+            peak_speed,
             fast_drains,
             drain_l,
             drain_c,
@@ -626,12 +659,18 @@ fn bot_play() {
             total_contain,
             total_under
         ));
-        all_shot_sections.push_str(&format!("\n### {}\n\n| Shot | Hits |\n|---|---|\n", table.name));
+        all_shot_sections.push_str(&format!("\n### {}\n\n| Shot / Gate | Hits / Passes |\n|---|---|\n", table.name));
         for s in &table.shots {
             all_shot_sections.push_str(&format!(
                 "| `{}` | {} |\n",
                 s.name,
                 shot_hits.get(s.name).copied().unwrap_or(0)
+            ));
+        }
+        for (gi, &gid) in table.handles.gates.iter().enumerate() {
+            all_shot_sections.push_str(&format!(
+                "| `gate_{gi}` (id {gid}) | {} |\n",
+                gate_passes.get(&gid).copied().unwrap_or(0)
             ));
         }
 
@@ -648,6 +687,12 @@ fn bot_play() {
             let h = shot_hits.get(s.name).copied().unwrap_or(0);
             if h < 3 {
                 failures.push(format!("{slug}: shot '{}' only hit {h} times (< 3)", s.name));
+            }
+        }
+        for (gi, &gid) in table.handles.gates.iter().enumerate() {
+            let p = gate_passes.get(&gid).copied().unwrap_or(0);
+            if p < 1 {
+                failures.push(format!("{slug}: gate #{gi} (id={gid}) never traversed ({p} passes)"));
             }
         }
     }

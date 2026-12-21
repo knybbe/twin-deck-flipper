@@ -1,6 +1,6 @@
 use crate::physics::{
     n_to_world, Collider, ColliderKind, Deck, Flipper, Hole, PathStyle, Sensor, SensorKind,
-    Shape, Side, TransitPath, Vec2, BALL_R, GRAVITY_UPPER_STEEP,
+    Shape, Side, TransitPath, Vec2, BALL_R, GRAVITY_UPPER_STEEP, SLING_KICK_SPEED,
 };
 use crate::tables::art::{
     hex_rgb, shared_inserts, ArtSpec, InsertDef, InsertShape, LightSpec, Palette, PostStyle,
@@ -9,7 +9,7 @@ use crate::tables::art::{
 };
 use crate::tables::shell::{
     build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seal_island, seg,
-    IdGen,
+    wire_gate, IdGen,
 };
 use crate::tables::{MajorShotRef, RulesId, ShotDef, ShotTarget, TableDef, TableHandles, TableId};
 
@@ -18,6 +18,9 @@ pub const INSERT_BELL_TOWER: u8 = 24;
 pub const INSERT_BEACON: u8 = 25;
 pub const INSERT_CAPTIVE: u8 = 26;
 pub const INSERT_HARBOR_RAMP: u8 = 27;
+pub const INSERT_COMPASS_BASE: u8 = 30; // 30..=33
+pub const INSERT_HARBOR_BONUS_BASE: u8 = 34; // 34..=36
+pub const INSERT_ISLAND_GATE_BASE: u8 = 37; // 37..=41
 
 pub const FOOTPRINT: [(f32, f32); 9] = [
     (0.10, 0.36),
@@ -50,7 +53,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.11, 0.175, 0.16],
             Deck::Upper,
-            Vec2::new(-0.7, 0.1),
+            Vec2::new(-0.52, 0.08),
             PathStyle::Wireform { wires: 3 },
         ),
         TransitPath::new(
@@ -62,7 +65,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.16, 0.10, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Wireform { wires: 2 },
         ),
         // EM-style controlled feed from left orbit to left inlane (§2.3)
@@ -75,12 +78,12 @@ pub fn build() -> TableDef {
             ],
             vec![0.04, 0.06, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Wireform { wires: 2 },
         ),
     ];
 
-    let cab = build_cabinet(&mut ids, 2.0);
+    let cab = build_cabinet(&mut ids, SLING_KICK_SPEED);
     let mut lower_cols = cab.colliders;
     let mut lower_sens = cab.sensors;
     let lower_holes = Vec::new();
@@ -89,6 +92,27 @@ pub fn build() -> TableDef {
     // Right orbit shares Harbor Deck right edge at 0.80 (starts at 0.195 where bevel closes cleanly!)
     let l_orb = left_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.215, true);
     let r_orb = right_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.200);
+    // Brass one-way wire gates on the down-left slope above Harbor Deck peak (zero V-wedge, zero flat shelf!)
+    let r_arch_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.280, 0.022), (0.280, 0.110), Vec2::new(-1.0, 0.0));
+
+    // 4 upper-arch Compass Bonus Rollovers (N-E-S-W) strictly above Harbor Deck (v0.4.1)
+    // Flush star rollovers keep the top arch wide open and pinch-free across the peaked Harbor back wall
+    let compass_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.450, 0.004), (0.450, 0.092), Vec2::new(-1.0, 0.0));
+    let compass_xs = [0.3025f32, 0.3875, 0.4725, 0.5575];
+    let mut bonus_rollovers = Vec::new();
+    for &cx in &compass_xs {
+        let sid = ids.sen();
+        lower_sens.push(Sensor::new(
+            sid,
+            Deck::Lower,
+            Shape::Circle {
+                c: n_to_world(cx, 0.056),
+                r: 0.024,
+            },
+            SensorKind::Rollover,
+        ));
+        bonus_rollovers.push(sid);
+    }
 
     // Left orbit -> wire return diverter at (0.06, 0.38) for down-moving balls
     let left_div_id = ids.sen();
@@ -125,9 +149,11 @@ pub fn build() -> TableDef {
         },
     ));
 
-    // Mini-deck walls (Harbor Deck): completely closed on lower deck (both orbits outside!)
-    let (md_lower, mut upper_cols) = mini_deck_walls(&mut ids, &FOOTPRINT, &[], &[]);
+    // Mini-deck walls (Harbor Deck): peak lower back edge steeper (ny=0.092) so calmer 6.5 deg balls roll off cleanly!
+    let (md_lower, mut upper_cols) = mini_deck_walls(&mut ids, &FOOTPRINT, &[2, 3], &[]);
     lower_cols.extend(md_lower);
+    lower_cols.push(seg(&mut ids, Deck::Lower, (0.18, 0.12), (0.45, 0.092), 0.0045, ColliderKind::Wall));
+    lower_cols.push(seg(&mut ids, Deck::Lower, (0.45, 0.092), (0.72, 0.12), 0.0045, ColliderKind::Wall));
 
     // Harbor Ramp sealed chute at l (0.66, 0.42), r (0.76, 0.42), deep enough to join Harbor Deck edge (zero rear pocket!)
     let harbor_chute = ramp_mouth(
@@ -233,7 +259,7 @@ pub fn build() -> TableDef {
             thick: 0.014,
         },
         SensorKind::Kickback {
-            vel: Vec2::new(0.15, -5.2),
+            vel: Vec2::new(0.12, -3.65),
             armed: true,
         },
     ));
@@ -321,10 +347,35 @@ pub fn build() -> TableDef {
             Deck::Upper,
             n_to_world(0.700, 0.200),
             0.030,
-            Vec2::new(-1.1, 0.9),
+            Vec2::new(-0.82, 0.68),
         )
-        .with_v_cap(2.8),
+        .with_v_cap(2.1),
     );
+
+    // Brass one-way wire gate at Harbor Ramp exit onto Harbor Deck (v0.4.1)
+    let harbor_exit_gate = wire_gate(&mut ids, &mut upper_cols, Deck::Upper, (0.606, 0.115), (0.606, 0.176), Vec2::new(-1.0, 0.0));
+
+    // 3 Harbor Bonus Standup Targets along upper-left Harbor Deck wall (v0.4.1)
+    let harbor_bonus_specs: [((f32, f32), (f32, f32)); 3] = [
+        ((0.145, 0.172), (0.168, 0.142)),
+        ((0.196, 0.130), (0.232, 0.128)),
+        ((0.244, 0.128), (0.280, 0.126)),
+    ];
+    let mut bonus_upper_targets = Vec::new();
+    for (i, &(a, b)) in harbor_bonus_specs.iter().enumerate() {
+        let cid = ids.col();
+        upper_cols.push(Collider::new(
+            cid,
+            Deck::Upper,
+            Shape::Segment {
+                a: n_to_world(a.0, a.1),
+                b: n_to_world(b.0, b.1),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 40 + i as u8 },
+        ));
+        bonus_upper_targets.push(cid);
+    }
 
     // Lighthouse Beacon standup (upper) facing right at (0.115, 0.220)
     let lh_beacon_id = ids.col();
@@ -339,6 +390,8 @@ pub fn build() -> TableDef {
         ColliderKind::Standup { tag: 20 },
     ));
     let upper_standups = vec![lh_beacon_id];
+
+    let gates = vec![cab.shooter_gate_id, r_arch_gate, compass_gate, harbor_exit_gate];
 
     let red = hex_rgb(0xE8382C);
     let gold = hex_rgb(0xFFE082);
@@ -363,6 +416,43 @@ pub fn build() -> TableDef {
             radius: 0.019,
             rot: 0.0,
             shape: InsertShape::Circle,
+            color: gold,
+        });
+    }
+    let sea_col = hex_rgb(0x4EE8C8);
+    for (i, &cx) in compass_xs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_COMPASS_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: cx,
+            ny: 0.054,
+            radius: 0.017,
+            rot: 0.0,
+            shape: InsertShape::Circle,
+            color: sea_col,
+        });
+    }
+    for (i, &(a, b)) in harbor_bonus_specs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_HARBOR_BONUS_BASE + i as u8,
+            deck: Deck::Upper,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1) + 0.018,
+            radius: 0.013,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: red,
+        });
+    }
+    for (i, &gx) in [0.370f32, 0.435, 0.500, 0.565, 0.630].iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_ISLAND_GATE_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: gx,
+            ny: 0.555,
+            radius: 0.016,
+            rot: 0.0,
+            shape: InsertShape::Shield,
             color: gold,
         });
     }
@@ -511,6 +601,41 @@ pub fn build() -> TableDef {
             idx: i as u8,
         });
     }
+    for (i, &cx) in compass_xs.iter().enumerate() {
+        props.push(PropDef {
+            kind: PropKind::IslandGate,
+            deck: Deck::Lower,
+            nx: cx,
+            ny: 0.054,
+            z_off: 0.0,
+            rot: 0.0,
+            scale: 0.90,
+            insert_id: INSERT_COMPASS_BASE + i as u8,
+            collider_id: None,
+            sensor_id: Some(bonus_rollovers[i]),
+            hole_id: None,
+            light: None,
+            idx: 4 + i as u8,
+        });
+    }
+    for (i, &(a, b)) in harbor_bonus_specs.iter().enumerate() {
+        let rot = (-(b.1 - a.1) * 2.0).atan2(b.0 - a.0);
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Upper,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1),
+            z_off: 0.0,
+            rot,
+            scale: 0.80,
+            insert_id: INSERT_HARBOR_BONUS_BASE + i as u8,
+            collider_id: Some(bonus_upper_targets[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
 
     let shots = vec![
         ShotDef { name: "left_orbit", kind: ShotTarget::Sensor(l_orb) },
@@ -527,6 +652,8 @@ pub fn build() -> TableDef {
         ShotDef { name: "abcd_lanes", kind: ShotTarget::AnySensor(rollovers.clone()) },
         ShotDef { name: "chime_pops", kind: ShotTarget::AnyCollider(upper_bumpers.clone()) },
         ShotDef { name: "slingshots", kind: ShotTarget::AnyCollider(cab.sling_ids.clone()) },
+        ShotDef { name: "compass_lanes", kind: ShotTarget::AnySensor(bonus_rollovers.clone()) },
+        ShotDef { name: "harbor_bonus_targets", kind: ShotTarget::AnyCollider(bonus_upper_targets.clone()) },
     ];
 
     TableDef {
@@ -613,6 +740,11 @@ pub fn build() -> TableDef {
             vari_collider: None,
             cart_lane_sensor: None,
             beacon_sensor: Some(beacon_sen),
+            bonus_standups: Vec::new(),
+            bonus_rollovers,
+            bonus_upper_targets,
+            bonus_upper_lane: None,
+            gates,
             skill_rollover_sensor: Some(rollovers[1]),
         },
     }

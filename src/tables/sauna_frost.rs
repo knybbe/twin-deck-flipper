@@ -9,7 +9,7 @@ use crate::tables::art::{
 };
 use crate::tables::shell::{
     build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seal_island, seg,
-    IdGen,
+    wire_gate, IdGen,
 };
 use crate::tables::{MajorShotRef, RulesId, ShotDef, ShotTarget, TableDef, TableHandles, TableId};
 
@@ -21,6 +21,9 @@ pub const INSERT_HOT_STONES: u8 = 24;
 pub const INSERT_ICE_LOCK: u8 = 25;
 pub const INSERT_ICE_BATH: u8 = 26;
 pub const INSERT_ICICLE_BASE: u8 = 27; // 27..=29
+pub const INSERT_UPPER_BONUS_BASE: u8 = 30; // 30..=32
+pub const INSERT_FROST_BASE: u8 = 33; // 33..=35
+pub const INSERT_AURORA: u8 = 36;
 
 pub const FOOTPRINT: [(f32, f32); 7] = [
     (0.46, 0.20),
@@ -47,11 +50,11 @@ pub fn build() -> TableDef {
                 n_to_world(0.41, 0.43),
                 n_to_world(0.40, 0.30),
                 n_to_world(0.45, 0.20),
-                n_to_world(0.51, 0.18),
+                n_to_world(0.50, 0.18),
             ],
             vec![0.0, 0.09, 0.155, 0.16],
             Deck::Upper,
-            Vec2::new(0.95, -0.35),
+            Vec2::new(0.72, -0.22),
             PathStyle::AcrylicRamp,
         ),
         TransitPath::new(
@@ -64,7 +67,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.16, 0.11, 0.06, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Wireform { wires: 2 },
         ),
     ];
@@ -78,6 +81,8 @@ pub fn build() -> TableDef {
     // Orbits (§1.7): left orbit drops onto lower-left cove pops A/B; right orbit runs beneath Ice Shelf
     let l_orb = left_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.215, true);
     let r_orb = right_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.14);
+    let r_arch_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.660, 0.018), (0.660, 0.118), Vec2::new(-1.0, 0.0));
+    let loy_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.281, 0.088), (0.357, 0.088), Vec2::new(0.0, 1.0));
     // Shorten right orbit guide bottom slightly to ny = 0.44 so exit above Birch island (ny = 0.50) is 0.12 W clear
     if let Some(c) = lower_cols.iter_mut().find(|c| {
         matches!(c.shape, Shape::Segment { a, b, .. } if (a.x - 0.795).abs() < 0.002 && (b.x - 0.795).abs() < 0.002)
@@ -196,10 +201,32 @@ pub fn build() -> TableDef {
             Deck::Lower,
             n_to_world(0.620, 0.500),
             0.030,
-            Vec2::new(-0.9, 1.3),
+            Vec2::new(-0.65, 0.95),
         )
-        .with_v_cap(2.6),
+        .with_v_cap(1.95),
     );
+
+    // Upper bonus standups along top-left arch & Steam Ramp approach (v0.4.1)
+    let lower_bonus_specs: [((f32, f32), (f32, f32)); 3] = [
+        ((0.186, 0.202), (0.208, 0.170)), // top-left arch bonus (0.081 W clear of left orbit guide)
+        ((0.298, 0.418), (0.334, 0.402)), // Steam Ramp left approach
+        ((0.478, 0.450), (0.518, 0.450)), // Steam Ramp right approach
+    ];
+    let mut bonus_standups = Vec::new();
+    for (i, &(a, b)) in lower_bonus_specs.iter().enumerate() {
+        let cid = ids.col();
+        lower_cols.push(Collider::new(
+            cid,
+            Deck::Lower,
+            Shape::Segment {
+                a: n_to_world(a.0, a.1),
+                b: n_to_world(b.0, b.1),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 30 + i as u8 },
+        ));
+        bonus_standups.push(cid);
+    }
 
     // Seal Birch Drops island with sloped top edge so right orbit exits cleanly down-left
     seal_island(&mut ids, &mut lower_cols, &[(0.77, 0.515), (0.885, 0.488), (0.885, 0.62), (0.75, 0.62)]);
@@ -239,7 +266,7 @@ pub fn build() -> TableDef {
             thick: 0.014,
         },
         SensorKind::Kickback {
-            vel: Vec2::new(0.15, -5.2),
+            vel: Vec2::new(0.12, -3.65),
             armed: true,
         },
     ));
@@ -292,10 +319,13 @@ pub fn build() -> TableDef {
             Deck::Upper,
             n_to_world(0.800, 0.200),
             0.030,
-            Vec2::new(-1.1, 1.1),
+            Vec2::new(-0.80, 0.80),
         )
-        .with_v_cap(2.6),
+        .with_v_cap(1.95),
     );
+
+    // One-way wire gate at Steam Ramp exit onto Ice Shelf (v0.4.1)
+    let steam_exit_gate = wire_gate(&mut ids, &mut upper_cols, Deck::Upper, (0.516, 0.145), (0.516, 0.228), Vec2::new(1.0, 0.0));
 
     // Icicle standups x3 facing down at (0.58, 0.165), (0.64, 0.165), (0.70, 0.165)
     let icicle_xs = [0.58, 0.64, 0.70];
@@ -314,6 +344,38 @@ pub fn build() -> TableDef {
         ));
         upper_standups.push(cid);
     }
+
+    // 3 Frost Bonus targets on Ice Shelf right wall facing shelf flipper (v0.4.1)
+    let frost_ys = [0.275, 0.317, 0.360];
+    let mut bonus_upper_targets = Vec::new();
+    for (i, &fy) in frost_ys.iter().enumerate() {
+        let cid = ids.col();
+        upper_cols.push(Collider::new(
+            cid,
+            Deck::Upper,
+            Shape::Segment {
+                a: n_to_world(0.850, fy - 0.017),
+                b: n_to_world(0.850, fy + 0.017),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 40 + i as u8 },
+        ));
+        bonus_upper_targets.push(cid);
+    }
+
+    // Aurora Bonus Lane / Saucer on Ice Shelf (v0.4.1)
+    let aurora_sen = ids.sen();
+    upper_sens.push(Sensor::new(
+        aurora_sen,
+        Deck::Upper,
+        Shape::Circle {
+            c: n_to_world(0.640, 0.295),
+            r: 0.028,
+        },
+        SensorKind::Rollover,
+    ));
+
+    let gates = vec![cab.shooter_gate_id, r_arch_gate, loy_gate, steam_exit_gate];
 
     // Inserts including guiding arrows (§2.6)
     let ice_col = hex_rgb(0x5CF0FF);
@@ -390,6 +452,43 @@ pub fn build() -> TableDef {
             color: ice_col,
         });
     }
+    let aurora_col = hex_rgb(0x64FFB8);
+    for (i, &(a, b)) in lower_bonus_specs.iter().enumerate() {
+        let mx = 0.5 * (a.0 + b.0);
+        let my = 0.5 * (a.1 + b.1) + 0.022;
+        inserts.push(InsertDef {
+            id: INSERT_UPPER_BONUS_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: mx,
+            ny: my,
+            radius: 0.017,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: aurora_col,
+        });
+    }
+    for (i, &fy) in frost_ys.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_FROST_BASE + i as u8,
+            deck: Deck::Upper,
+            nx: 0.818,
+            ny: fy,
+            radius: 0.016,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: aurora_col,
+        });
+    }
+    inserts.push(InsertDef {
+        id: INSERT_AURORA,
+        deck: Deck::Upper,
+        nx: 0.640,
+        ny: 0.295,
+        radius: 0.036,
+        rot: 0.0,
+        shape: InsertShape::Ring,
+        color: aurora_col,
+    });
 
     // Props
     let mut props = Vec::new();
@@ -489,6 +588,56 @@ pub fn build() -> TableDef {
             idx: i as u8,
         });
     }
+    for (i, &(a, b)) in lower_bonus_specs.iter().enumerate() {
+        let rot = (-(b.1 - a.1) * 2.0).atan2(b.0 - a.0);
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Lower,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1),
+            z_off: 0.0,
+            rot,
+            scale: 0.90,
+            insert_id: INSERT_UPPER_BONUS_BASE + i as u8,
+            collider_id: Some(bonus_standups[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
+    for (i, &fy) in frost_ys.iter().enumerate() {
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Upper,
+            nx: 0.850,
+            ny: fy,
+            z_off: 0.0,
+            rot: -core::f32::consts::FRAC_PI_2,
+            scale: 0.85,
+            insert_id: INSERT_FROST_BASE + i as u8,
+            collider_id: Some(bonus_upper_targets[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: 3 + i as u8,
+        });
+    }
+    props.push(PropDef {
+        kind: PropKind::LeafRollover,
+        deck: Deck::Upper,
+        nx: 0.640,
+        ny: 0.295,
+        z_off: 0.0,
+        rot: 0.0,
+        scale: 1.15,
+        insert_id: INSERT_AURORA,
+        collider_id: None,
+        sensor_id: Some(aurora_sen),
+        hole_id: None,
+        light: Some(LightSpec { color: aurora_col, intensity: 1.6, radius: 0.30, height_offset: 0.05 }),
+        idx: 9,
+    });
     for (i, &lx) in loy_lanes.iter().enumerate() {
         props.push(PropDef {
             kind: PropKind::LeafRollover,
@@ -583,6 +732,9 @@ pub fn build() -> TableDef {
         ShotDef { name: "icicle_standups", kind: ShotTarget::AnyCollider(upper_standups.clone()) },
         ShotDef { name: "slingshots", kind: ShotTarget::AnyCollider(cab.sling_ids.clone()) },
         ShotDef { name: "left_spinner", kind: ShotTarget::Sensor(spinner_id) },
+        ShotDef { name: "upper_bonus_standups", kind: ShotTarget::AnyCollider(bonus_standups.clone()) },
+        ShotDef { name: "frost_bonus_targets", kind: ShotTarget::AnyCollider(bonus_upper_targets.clone()) },
+        ShotDef { name: "aurora_bonus_lane", kind: ShotTarget::Sensor(aurora_sen) },
     ];
 
     TableDef {
@@ -669,6 +821,11 @@ pub fn build() -> TableDef {
             vari_collider: None,
             cart_lane_sensor: None,
             beacon_sensor: None,
+            bonus_standups,
+            bonus_rollovers: Vec::new(),
+            bonus_upper_targets,
+            bonus_upper_lane: Some(aurora_sen),
+            gates,
             skill_rollover_sensor: Some(rollovers[1]),
         },
     }

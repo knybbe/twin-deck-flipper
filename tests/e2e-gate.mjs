@@ -24,7 +24,7 @@ function loadPlaywright() {
 const { chromium } = loadPlaywright();
 
 const SITE_DIR = process.env.SITE_DIR || path.resolve(__dirname, "../site");
-const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-040");
+const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-041");
 const SETTINGS_SHOTS_DIR = path.resolve(__dirname, "screenshots");
 const LIVE_URL = process.env.LIVE_URL || "";
 
@@ -364,6 +364,15 @@ try {
     const ballPosAfter = JSON.stringify(pausedStateLater.balls || []);
     const physicsPaused = Boolean(pausedState.paused && pausedStateLater.paused && ballPosBefore === ballPosAfter);
 
+    // Ball Speed setting check in Game tab (Standard default -> Fast -> persisted -> Standard)
+    await page.getByRole("tab", { name: "Game" }).click();
+    await page.waitForTimeout(100);
+    const defaultSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
+    await page.screenshot({ path: path.join(OUT_DIR, "settings-game-desktop.png") });
+    await page.locator('[data-speed="fast"]').click();
+    await page.waitForTimeout(100);
+    const fastSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
+
     await page.getByRole("tab", { name: "Controls" }).click();
     await page.waitForTimeout(100);
     const nudgeLeftRow = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
@@ -379,6 +388,12 @@ try {
     await page.waitForFunction(() => Boolean(window.__tdf), { timeout: 25000 });
     await page.keyboard.press("Escape");
     await page.waitForTimeout(120);
+    const persistedSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
+    await page.getByRole("tab", { name: "Game" }).click();
+    await page.waitForTimeout(80);
+    await page.locator('[data-speed="standard"]').click();
+    await page.waitForTimeout(80);
+    const resetSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
     await page.getByRole("tab", { name: "Controls" }).click();
     await page.waitForTimeout(100);
     const nudgeLeftRowReload = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
@@ -403,6 +418,10 @@ try {
       reboundLabel,
       persistedLabel,
       resetLabel,
+      defaultSpeed,
+      fastSpeed,
+      persistedSpeed,
+      resetSpeed,
       closedAfterEsc,
       resumed: !resumedState.paused,
       errors: errors.length,
@@ -461,6 +480,10 @@ const failedSettings =
   settingsReport.reboundLabel !== "Q" ||
   settingsReport.persistedLabel !== "Q" ||
   settingsReport.resetLabel !== "A" ||
+  settingsReport.defaultSpeed !== "standard" ||
+  settingsReport.fastSpeed !== "fast" ||
+  settingsReport.persistedSpeed !== "fast" ||
+  settingsReport.resetSpeed !== "standard" ||
   !settingsReport.closedAfterEsc ||
   !settingsReport.resumed ||
   settingsShotReport.some((r) => r.hasPct || r.overflowX || r.dialogOverflowX || r.bodyOverflowX);

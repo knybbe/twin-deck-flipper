@@ -97,6 +97,42 @@ pub fn handle_event(
                 out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 0.9));
                 return out;
             }
+            if let Some(pi) = table.handles.bonus_upper_targets.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(12_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 1.0));
+                if pi < 3 {
+                    prog.plasma_bonus_hit[pi] = true;
+                    if prog.plasma_bonus_hit.iter().all(|&x| x) {
+                        prog.plasma_bonus_hit = [false; 3];
+                        out.advance_mult = true;
+                        out.score += scoring.award(60_000);
+                        out.callout = Some(("PLASMA BONUS 60K!".to_string(), 3, 1.8));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    } else {
+                        out.callout = Some(("PLASMA BONUS 12K!".to_string(), 1, 1.0));
+                    }
+                }
+                return out;
+            }
+            if let Some(bi) = table.handles.bonus_standups.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(10_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.95));
+                if bi < 3 {
+                    prog.bonus_x_hit[bi] = true;
+                    if prog.bonus_x_hit.iter().all(|&x| x) {
+                        prog.bonus_x_hit = [false; 3];
+                        let next_idx = (scoring.mult_step + 1).min(crate::game::scoring::MULT_LADDER.len() - 1);
+                        let next_m = crate::game::scoring::MULT_LADDER[next_idx];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        out.callout = Some((format!("BONUS {}X!", next_m), 3, 1.6));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    }
+                }
+                return out;
+            }
             let Some(col) = table
                 .lower
                 .colliders
@@ -157,6 +193,19 @@ pub fn handle_event(
                     }
                     out.sfx.push(SfxEvent::at_nx(SfxKind::RampWhoosh, pos.x, 1.0));
                 }
+            } else if let Some(ci) = table.handles.bonus_rollovers.iter().position(|&s| s == sensor) {
+                out.score += scoring.award(5_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.9));
+                if ci < 3 {
+                    prog.coolant_lanes_lit[ci] = true;
+                    if prog.coolant_lanes_lit.iter().all(|&x| x) {
+                        prog.coolant_lanes_lit = [false; 3];
+                        out.advance_mult = true;
+                        out.score += scoring.award(40_000);
+                        out.callout = Some(("COOLANT BONUS 40K!".to_string(), 3, 1.7));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    }
+                }
             } else if sensor == table.handles.left_orbit_sensor || sensor == table.handles.right_orbit_sensor {
                 scoring.ramps_orbits += 1;
                 out.score += scoring.award(15_000);
@@ -203,5 +252,13 @@ pub fn handle_event(
 pub fn tick_timers(prog: &mut PlayerProgress, dt: f32) {
     if prog.last_ramp_r_timer > 0.0 {
         prog.last_ramp_r_timer = (prog.last_ramp_r_timer - dt).max(0.0);
+    }
+}
+
+pub fn rotate_lanes(prog: &mut PlayerProgress, right: bool) {
+    if right {
+        prog.coolant_lanes_lit.rotate_right(1);
+    } else {
+        prog.coolant_lanes_lit.rotate_left(1);
     }
 }

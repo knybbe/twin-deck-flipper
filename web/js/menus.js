@@ -17,11 +17,13 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   const initialsInput = document.getElementById('initials-input');
   const initialsScore = document.getElementById('initials-score');
   let playerCount = 1;
+  let ballSpeed = storage.get('ball-speed', 'standard') === 'fast' ? 'fast' : 'standard';
   let pendingScore = 0;
 
   // Refs populated lazily when the Settings modal mounts gameSlot
   let slotTableBtns = [];
   let slotPlayerBtns = [];
+  let slotSpeedBtns = [];
   let slotHsList = null;
   let slotControlsSummary = null;
   let slotBackendPill = null;
@@ -40,6 +42,15 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     document.querySelectorAll('.pcount-btn').forEach((b) => {
       b.classList.toggle('active', Number(b.dataset.players) === playerCount);
     });
+    syncGameSlot();
+  }
+
+  function selectBallSpeed(mode) {
+    ballSpeed = mode === 'fast' ? 'fast' : 'standard';
+    storage.set('ball-speed', ballSpeed);
+    if (typeof wasm.tdf_set_ball_speed === 'function') {
+      wasm.tdf_set_ball_speed(ballSpeed);
+    }
     syncGameSlot();
   }
 
@@ -80,6 +91,11 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     }
     for (const { count, btn } of slotPlayerBtns) {
       const selected = count === playerCount;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    }
+    for (const { mode, btn } of slotSpeedBtns) {
+      const selected = mode === ballSpeed;
       btn.classList.toggle('is-active', selected);
       btn.setAttribute('aria-pressed', String(selected));
     }
@@ -231,6 +247,34 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     playerGroup.append(playerRow);
     container.append(playerGroup);
 
+    // Ball Speed selector (Standard / Fast)
+    const speedGroup = document.createElement('div');
+    speedGroup.className = 'ngl-group';
+    const speedRow = document.createElement('div');
+    speedRow.className = 'ngl-setting-row';
+    const speedLabel = document.createElement('div');
+    speedLabel.className = 'ngl-setting-name';
+    speedLabel.textContent = 'Ball Speed';
+    const speedSeg = document.createElement('div');
+    speedSeg.className = 'tdf-slot-players tdf-slot-speed';
+    speedSeg.setAttribute('role', 'group');
+    speedSeg.setAttribute('aria-label', 'Ball speed');
+    slotSpeedBtns = [];
+    for (const [mode, label] of [['standard', 'Standard'], ['fast', 'Fast']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tdf-slot-pbtn';
+      btn.dataset.speed = mode;
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', () => selectBallSpeed(mode));
+      slotSpeedBtns.push({ mode, btn });
+      speedSeg.append(btn);
+    }
+    speedRow.append(speedLabel, speedSeg);
+    speedGroup.append(speedRow);
+    container.append(speedGroup);
+
     // Controls / rules summary
     const rulesGroup = document.createElement('div');
     rulesGroup.className = 'ngl-group';
@@ -257,7 +301,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     // About / backend footer
     const about = document.createElement('p');
     about.className = 'tdf-slot-about';
-    about.append('Newborg Game Labs · v0.4.0 · ');
+    about.append('Newborg Game Labs · v0.4.1 · ');
     slotBackendPill = document.createElement('span');
     slotBackendPill.id = 'backend-pill';
     slotBackendPill.textContent = ((typeof getBackend === 'function' && getBackend()) || 'GPU').toUpperCase();
@@ -276,7 +320,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   const settings = createGameSettings({
     gameId: 'twin-deck-flipper',
     title: 'Twin-Deck Flipper',
-    subtitle: 'v0.4.0',
+    subtitle: 'v0.4.1',
     actions: [
       { id: 'flipLeft', label: 'Left Flippers', defaultCodes: ['ShiftLeft', 'KeyZ', 'ArrowLeft'] },
       { id: 'flipRight', label: 'Right Flippers', defaultCodes: ['ShiftRight', 'KeyM', 'ArrowRight'] },
@@ -394,6 +438,9 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   audio.setVolume(initSnap.audio.volume);
   wasm.tdf_set_theme(initSnap.display.theme);
   wasm.tdf_set_quality(initSnap.display.options.quality || 'auto');
+  if (typeof wasm.tdf_set_ball_speed === 'function') {
+    wasm.tdf_set_ball_speed(ballSpeed);
+  }
   syncMuteUi();
   renderCards();
 

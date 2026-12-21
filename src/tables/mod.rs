@@ -146,6 +146,16 @@ pub struct TableHandles {
     pub vari_collider: Option<u32>,
     pub cart_lane_sensor: Option<SensorId>,
     pub beacon_sensor: Option<SensorId>,
+    /// Upper bonus standup targets on lower playfield (Sauna arch/ramp, Foundry Bonus X, Canyon Assay).
+    pub bonus_standups: Vec<u32>,
+    /// Upper-arch bonus rollover lanes (Foundry Coolant, Archipelago Compass, Canyon Prospector).
+    pub bonus_rollovers: Vec<SensorId>,
+    /// Upper-deck bonus standup targets (Sauna Frost, Foundry Plasma, Archipelago Harbor, Canyon Gold-Vein).
+    pub bonus_upper_targets: Vec<u32>,
+    /// Upper-deck Aurora bonus lane/saucer sensor (Sauna & Frost).
+    pub bonus_upper_lane: Option<SensorId>,
+    /// All physical one-way wire gate collider IDs on both decks.
+    pub gates: Vec<u32>,
     pub skill_rollover_sensor: Option<SensorId>,
 }
 

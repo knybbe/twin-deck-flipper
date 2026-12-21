@@ -1345,3 +1345,58 @@ pub fn build_neon_tube(left: bool) -> MeshData {
 pub fn build_quat_rot_z(angle_z: f32) -> Mat4 {
     Mat4::from_quat(Quat::from_rotation_z(angle_z))
 }
+
+/// Real Williams/Stern-style stationary one-way wire gate frame:
+/// 2 vertical mounting posts with rounded caps + horizontal top hinge bar at z = 0.050.
+/// Built in gate-local space centered at (0, 0, 0), spanning X in [-len/2, +len/2].
+pub fn wire_gate_frame_mesh(len: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let half = (len * 0.5).max(0.015);
+    let hinge_z = 0.050;
+    let post_h = 0.056;
+    for sx in [-half, half] {
+        let pm = post_mesh(0.0046, post_h);
+        m.append_transformed(&pm, Mat4::from_translation(Vec3::new(sx, 0.0, 0.0)));
+    }
+    // Top hinge crossbar joining the two posts
+    m.append_tube(
+        &[Vec3::new(-half, 0.0, hinge_z), Vec3::new(half, 0.0, hinge_z)],
+        0.0028,
+        8,
+    );
+    m
+}
+
+/// Real swinging U-shaped wire-frame gate loop in **hinge-local** coordinates:
+/// origin sits on the top hinge bar (0, 0, 0), hanging down to -0.041 with rounded wire bends.
+/// Rotating around local +X swings the wire loop cleanly open in the allowed travel direction.
+pub fn wire_gate_loop_mesh(len: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let hw = ((len * 0.5) - 0.008).max(0.010);
+    let drop = -0.040;
+    let cr = 0.008f32.min(hw * 0.6);
+    // Double-ribbed U-loop wire profile (outer U + center brace when wide enough)
+    let pts = [
+        Vec3::new(-hw, 0.0, 0.0),
+        Vec3::new(-hw, 0.0, drop + cr),
+        Vec3::new(-hw + cr * 0.35, 0.0, drop + cr * 0.25),
+        Vec3::new(-hw + cr, 0.0, drop),
+        Vec3::new(hw - cr, 0.0, drop),
+        Vec3::new(hw - cr * 0.35, 0.0, drop + cr * 0.25),
+        Vec3::new(hw, 0.0, drop + cr),
+        Vec3::new(hw, 0.0, 0.0),
+    ];
+    m.append_tube(&pts, 0.0026, 8);
+    // Small hinge barrel collar sleeves on the crossbar
+    for sx in [-hw, hw] {
+        m.append_tube(
+            &[Vec3::new(sx - 0.004, 0.0, 0.0), Vec3::new(sx + 0.004, 0.0, 0.0)],
+            0.0038,
+            8,
+        );
+    }
+    if len > 0.085 {
+        m.append_tube(&[Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, drop)], 0.0022, 6);
+    }
+    m
+}

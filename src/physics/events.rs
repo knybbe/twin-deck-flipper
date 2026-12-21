@@ -39,4 +39,5 @@ pub enum PhysEvent {
     Drained { ball: BallId, pos: Vec2 },
     UpperDrained { ball: BallId, pos: Vec2 },
     PlungerLaunch { ball: BallId, power: f32, pos: Vec2 },
+    GatePass { collider: ColliderId, ball: BallId, pos: Vec2, deck: Deck },
 }

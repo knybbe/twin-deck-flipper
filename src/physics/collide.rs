@@ -197,35 +197,50 @@ pub fn narrowphase(shape: Shape, pos: Vec2, prev_pos: Vec2, vel: Vec2) -> Option
 }
 
 /// Position-projection + optional impulse against a collider.
-/// Returns `(projected, Option<impact_speed>)`.
+/// Returns `(projected, Option<impact_speed>, gate_passed)`.
 pub fn resolve_ball_collider_pass(
     ball: &mut Ball,
     col: &mut Collider,
     apply_impulse: bool,
-) -> (bool, Option<f32>) {
+) -> (bool, Option<f32>, bool) {
     if !col.enabled {
-        return (false, None);
+        return (false, None, false);
     }
     if let Some(allow_dir) = col.one_way {
         if ball.vel.dot(allow_dir) > 0.0 {
-            return (false, None);
+            let mut gate_passed = false;
+            if matches!(col.kind, ColliderKind::Gate)
+                && narrowphase(col.shape, ball.pos, ball.prev_pos, ball.vel).is_some()
+            {
+                let push_spd = ball.vel.dot(allow_dir);
+                let target_ang = (0.55 + push_spd * 0.28).clamp(0.45, 1.32);
+                if col.gate_angle < target_ang {
+                    col.gate_omega = col.gate_omega.max(8.5 + push_spd * 4.0);
+                }
+                col.flash_timer = 0.14;
+                if col.gate_cooldown <= 0.0 {
+                    col.gate_cooldown = 0.28;
+                    gate_passed = true;
+                }
+            }
+            return (false, None, gate_passed);
         }
     }
     let Some(contact) = narrowphase(col.shape, ball.pos, ball.prev_pos, ball.vel) else {
-        return (false, None);
+        return (false, None, false);
     };
 
     let n = contact.normal;
     ball.pos += n * contact.depth;
 
     if !apply_impulse {
-        return (true, None);
+        return (true, None, false);
     }
 
     let rel_v = ball.vel - col.surf_vel;
     let vn = rel_v.dot(n);
     if vn >= 0.0 {
-        return (true, None);
+        return (true, None, false);
     }
     let impact_speed = -vn;
     let vt = rel_v - n * vn;
@@ -239,20 +254,20 @@ pub fn resolve_ball_collider_pass(
         if v_ball_ax > v_cap_ax {
             let v1_new = 0.5 * (1.0 - e) * v_ball_ax + 0.5 * (1.0 + e) * v_cap_ax;
             let v2_new = 0.5 * (1.0 + e) * v_ball_ax + 0.5 * (1.0 - e) * v_cap_ax;
-            col.kin_vel = v2_new.clamp(-4.0, 4.5);
+            col.kin_vel = v2_new.clamp(-3.0, 3.3);
             let perp = ball.vel - ax * v_ball_ax;
             ball.vel = perp * 0.96 + ax * v1_new;
             col.flash_timer = 0.12;
-            return (true, Some(impact_speed));
+            return (true, Some(impact_speed), false);
         }
     }
 
-    // Vari-Target: pushes back by 0.012 W per 1 W/s of normal speed above 0.8, quantised to 4 detents
+    // Vari-Target: pushes back proportionally at calmer Standard pace, quantised to 4 detents
     if let ColliderKind::VariTarget { axis, travel } = col.kind {
         let ax = axis.normalized_or(Vec2::new(0.0, -1.0));
         let push_spd = rel_v.dot(ax);
-        if push_spd > 0.8 && travel > 1e-4 {
-            let delta_push = 0.012 * (push_spd - 0.8);
+        if push_spd > 0.55 && travel > 1e-4 {
+            let delta_push = 0.016 * (push_spd - 0.55);
             col.kin_disp = (col.kin_disp + delta_push).clamp(0.0, travel);
             let d = ((col.kin_disp / travel) * 4.0).round() as u8;
             col.vari_detent = d.clamp(1, 4);
@@ -282,8 +297,10 @@ pub fn resolve_ball_collider_pass(
     {
         new_vn = new_vn.max(BUMPER_KICK_SPEED);
         col.flash_timer = 0.12; // 120 ms dome flash
-    } else if matches!(col.kind, ColliderKind::RotatingDoor { .. }) && impact_speed > 0.25 {
+    } else if matches!(col.kind, ColliderKind::RotatingDoor { .. }) && impact_speed > 0.20 {
         col.flash_timer = 0.45;
+    } else if matches!(col.kind, ColliderKind::Gate) && impact_speed > 0.12 {
+        col.flash_timer = 0.09;
     }
 
     let vt_len = vt.len();
@@ -296,7 +313,7 @@ pub fn resolve_ball_collider_pass(
     };
     ball.vel = col.surf_vel + n * new_vn + new_vt;
 
-    (true, Some(impact_speed))
+    (true, Some(impact_speed), false)
 }
 
 /// Legacy single-pass helper kept for unit tests calling narrowphase directly.

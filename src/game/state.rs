@@ -327,8 +327,9 @@ impl Game {
                 let prog = &mut self.players[self.current_player].progress;
                 match table.rules {
                     RulesId::Sauna => rules::sauna::rotate_lanes(prog, false),
+                    RulesId::Foundry => rules::foundry::rotate_lanes(prog, false),
                     RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, false),
-                    _ => {}
+                    RulesId::Canyon => rules::canyon::rotate_lanes(prog, false),
                 }
             } else if !input.left_flipper && self.prev_left {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperDown, 0.30, 0.55));
@@ -338,8 +339,9 @@ impl Game {
                 let prog = &mut self.players[self.current_player].progress;
                 match table.rules {
                     RulesId::Sauna => rules::sauna::rotate_lanes(prog, true),
+                    RulesId::Foundry => rules::foundry::rotate_lanes(prog, true),
                     RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, true),
-                    _ => {}
+                    RulesId::Canyon => rules::canyon::rotate_lanes(prog, true),
                 }
             } else if !input.right_flipper && self.prev_right {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperDown, 0.65, 0.55));
@@ -495,7 +497,17 @@ impl Game {
                     }
                     self.players[self.current_player].progress.plunge_elapsed = 0.0;
                 }
-                PhysEvent::Hit { pos, .. } | PhysEvent::FlipperHit { pos, .. } => {
+                PhysEvent::Hit { collider, pos, .. } => {
+                    let prog = &mut self.players[self.current_player].progress;
+                    if !prog.first_playfield_contact && pos.x < 0.885 && !self.tilt.tilted {
+                        prog.first_playfield_contact = true;
+                        self.ball_save.arm(BallSave::LAUNCH_SECS);
+                    }
+                    if table.handles.gates.contains(&collider) {
+                        self.sfx_queue.push(SfxEvent::at_nx(SfxKind::GateClink, pos.x, 0.65));
+                    }
+                }
+                PhysEvent::FlipperHit { pos, .. } => {
                     // Arm 10s ball saver from FIRST playfield contact after plunge (§1.1, §2.6)
                     let prog = &mut self.players[self.current_player].progress;
                     if !prog.first_playfield_contact && pos.x < 0.885 && !self.tilt.tilted {
@@ -510,6 +522,9 @@ impl Game {
                 }
                 PhysEvent::RampReject { pos, .. } => {
                     self.sfx_queue.push(SfxEvent::at_nx(SfxKind::RampReject, pos.x, 0.7));
+                }
+                PhysEvent::GatePass { pos, .. } => {
+                    self.sfx_queue.push(SfxEvent::at_nx(SfxKind::GateClink, pos.x, 0.8));
                 }
                 PhysEvent::Captured { hole, .. } => {
                     if !self.hold_timers.iter().any(|(h, _)| *h == hole) {
@@ -597,8 +612,13 @@ impl Game {
         let (lbl, units, val) = match table.rules {
             RulesId::Sauna => ("Sauna Heat", p.progress.sauna_heat, 500),
             RulesId::Foundry => ("Spinner Ticks", p.progress.spinner_ticks, 100),
-            RulesId::Archipelago => ("Islands", p.progress.islands_lit_count_bonus, 5_000),
+            RulesId::Archipelago => ("Islands", p.progress.islands_lit_count_bonus + p.progress.island_bonus_chain as u32, 5_000),
             RulesId::Canyon => ("Vault Hits", p.progress.cracks_this_ball, 10_000),
+        };
+        let bonus_mult = if table.rules == RulesId::Archipelago {
+            self.scoring.table_mult().max(p.progress.island_bonus_chain.clamp(1, 5))
+        } else {
+            self.scoring.table_mult()
         };
         self.bonus = BonusTally::build(
             self.scoring.targets_hit,
@@ -608,7 +628,7 @@ impl Game {
             lbl,
             units,
             val,
-            self.scoring.table_mult(),
+            bonus_mult,
             self.tilt.tilted,
         );
         self.phase = GamePhase::BonusTally;
@@ -701,6 +721,14 @@ impl Game {
                     if prog.lock_lit || self.multiball.super_lit { InsertState::Blink4Hz } else { InsertState::Pulse };
                 self.inserts[sauna_frost::INSERT_ICE_BATH as usize] =
                     if prog.ice_bath_hurry > 0.0 { InsertState::Blink4Hz } else { InsertState::Pulse };
+                for i in 0..3 {
+                    self.inserts[(sauna_frost::INSERT_UPPER_BONUS_BASE + i as u8) as usize] =
+                        if prog.sauna_upper_bonus[i] { InsertState::On } else { InsertState::Pulse };
+                    self.inserts[(sauna_frost::INSERT_FROST_BASE + i as u8) as usize] =
+                        if prog.frost_bonus_hit[i] { InsertState::On } else { InsertState::BlinkSlow };
+                }
+                self.inserts[sauna_frost::INSERT_AURORA as usize] =
+                    if prog.aurora_count > 0 { InsertState::BlinkFast } else { InsertState::Pulse };
                 if self.multiball.active || prog.lock_lit {
                     self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz;
                 } else if prog.ice_bath_hurry > 0.0 {
@@ -722,6 +750,14 @@ impl Game {
                     self.inserts[(orbital_foundry::INSERT_CAP_BASE + i as u8) as usize] =
                         if prog.cap_hit[i] { InsertState::On } else { InsertState::Pulse };
                 }
+                for i in 0..3 {
+                    self.inserts[(orbital_foundry::INSERT_COOLANT_LANE_BASE + i as u8) as usize] =
+                        if prog.coolant_lanes_lit[i] { InsertState::On } else { InsertState::Pulse };
+                    self.inserts[(orbital_foundry::INSERT_PLASMA_BONUS_BASE + i as u8) as usize] =
+                        if prog.plasma_bonus_hit[i] { InsertState::On } else { InsertState::BlinkSlow };
+                    self.inserts[(orbital_foundry::INSERT_BONUS_X_BASE + i as u8) as usize] =
+                        if prog.bonus_x_hit[i] { InsertState::On } else { InsertState::Pulse };
+                }
                 if self.multiball.active {
                     self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz;
                     self.inserts[INSERT_ARROW_RAMP_2 as usize] = InsertState::Blink4Hz;
@@ -735,6 +771,16 @@ impl Game {
                 for i in 0..4 {
                     self.inserts[(archipelago_express::INSERT_ABCD_BASE + i as u8) as usize] =
                         if prog.abcd_lit[i] { InsertState::On } else { InsertState::Off };
+                    self.inserts[(archipelago_express::INSERT_COMPASS_BASE + i as u8) as usize] =
+                        if prog.compass_lit[i] { InsertState::On } else { InsertState::Pulse };
+                }
+                for i in 0..3 {
+                    self.inserts[(archipelago_express::INSERT_HARBOR_BONUS_BASE + i as u8) as usize] =
+                        if prog.harbor_bonus_hit[i] { InsertState::On } else { InsertState::BlinkSlow };
+                }
+                for i in 0..5 {
+                    self.inserts[(archipelago_express::INSERT_ISLAND_GATE_BASE + i as u8) as usize] =
+                        if i < prog.island_bonus_chain as usize { InsertState::On } else { InsertState::Off };
                 }
                 self.inserts[archipelago_express::INSERT_BELL_TOWER as usize] =
                     if prog.island_idx == 1 || prog.extra_ball_lit { InsertState::Blink4Hz } else { InsertState::Pulse };
@@ -755,6 +801,14 @@ impl Game {
                 for i in 0..3 {
                     self.inserts[(canyon_vault::INSERT_DYN_BASE + i as u8) as usize] =
                         if prog.dynamite_down[i] { InsertState::On } else { InsertState::Blink4Hz };
+                    self.inserts[(canyon_vault::INSERT_PROSPECTOR_BASE + i as u8) as usize] =
+                        if prog.prospector_lit[i] { InsertState::On } else { InsertState::Pulse };
+                    self.inserts[(canyon_vault::INSERT_ASSAY_BONUS_BASE + i as u8) as usize] =
+                        if prog.assay_bonus_hit[i] { InsertState::On } else { InsertState::Pulse };
+                }
+                for i in 0..4 {
+                    self.inserts[(canyon_vault::INSERT_GOLD_VEIN_BASE + i as u8) as usize] =
+                        if prog.gold_vein_hit[i] { InsertState::On } else { InsertState::BlinkSlow };
                 }
                 self.inserts[canyon_vault::INSERT_VAULT_OPEN as usize] =
                     if prog.door_armed || prog.vault_open { InsertState::Blink4Hz } else { InsertState::Pulse };

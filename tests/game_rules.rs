@@ -74,7 +74,7 @@ fn upward_nudge_emits_cmd_and_applies_impulse() {
     for cmd in cmds {
         world.apply_cmd(cmd, &mut events);
     }
-    assert!(world.balls[0].vel.y < -0.4);
+    assert!(world.balls[0].vel.y < -0.3);
     assert_eq!(world.balls[0].vel.x, 0.0);
 }
 

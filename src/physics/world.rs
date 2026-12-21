@@ -443,7 +443,7 @@ impl World {
                     for b in &mut self.balls {
                         if let BallMode::Captured { hole: h, .. } = b.mode {
                             if h == hole {
-                                b.mode = BallMode::Transit { path, s: 0.0, speed: 2.2, to: to_deck };
+                                b.mode = BallMode::Transit { path, s: 0.0, speed: 1.65, to: to_deck };
                                 b.pos = start_pos;
                                 b.prev_pos = start_pos;
                                 b.vel = Vec2::ZERO;
@@ -591,7 +591,7 @@ impl World {
                         continue;
                     };
                     let new_speed = match tp.fixed_duration {
-                        Some(dur) => (tp.total_len / dur.max(0.05)).clamp(0.4, 4.0),
+                        Some(dur) => (tp.total_len / dur.max(0.05)).clamp(0.4, 3.2),
                         None => (speed - TRANSIT_DECEL * dt).clamp(TRANSIT_MIN_SPEED, TRANSIT_MAX_SPEED),
                     };
                     let new_s = s + new_speed * dt;
@@ -709,11 +709,19 @@ impl World {
                         let mut any = false;
                         for &ci in &self.cand_buf {
                             let apply_imp = pass == 0 || !self.impulsed_buf[ci];
-                            let (proj, hit_spd) = resolve_ball_collider_pass(
+                            let (proj, hit_spd, gate_passed) = resolve_ball_collider_pass(
                                 &mut self.balls[bi],
                                 &mut self.colliders[ci],
                                 apply_imp,
                             );
+                            if gate_passed {
+                                events.push(PhysEvent::GatePass {
+                                    collider: self.colliders[ci].id,
+                                    ball: self.balls[bi].id,
+                                    pos: self.balls[bi].pos,
+                                    deck,
+                                });
+                            }
                             if proj {
                                 any = true;
                                 if apply_imp && hit_spd.is_some() {
@@ -847,7 +855,7 @@ impl World {
                                 });
                             }
                             SensorKind::PlungerGate => {
-                                if b.vel.y < -0.15 {
+                                if b.vel.y < -0.11 {
                                     b.passed_plunger_gate = true;
                                     events.push(PhysEvent::SensorEnter {
                                         sensor: sid,
@@ -865,7 +873,7 @@ impl World {
                                     b.mode = BallMode::Transit {
                                         path: return_path,
                                         s: 0.0,
-                                        speed: 2.0,
+                                        speed: 1.50,
                                         to: tp.exit_deck,
                                     };
                                     events.push(PhysEvent::UpperDrained {
@@ -950,7 +958,7 @@ impl World {
                             }
                             SensorKind::Diverter { path, dir, open } => {
                                 let approach = b.vel.dot(dir.normalized_or(Vec2::new(-1.0, 0.0)));
-                                if open && approach > 0.45 {
+                                if open && approach > 0.34 {
                                     if let Some(tp) = self.paths.iter().find(|p| p.id == path) {
                                         b.mode = BallMode::Transit {
                                             path,
@@ -976,7 +984,7 @@ impl World {
                             SensorKind::Spinner { .. } => {
                                 let spd = b.vel.len();
                                 if let SensorKind::Spinner { ang_vel, .. } = &mut self.sensors[s_idx].kind {
-                                    *ang_vel = (*ang_vel + spd * 11.0).clamp(-65.0, 65.0);
+                                    *ang_vel = (*ang_vel + spd * 12.5).clamp(-65.0, 65.0);
                                 }
                                 b.vel = b.vel * SPINNER_BALL_KEEP;
                                 events.push(PhysEvent::SensorEnter {
@@ -1029,7 +1037,7 @@ impl World {
                                         b.mode = BallMode::Transit {
                                             path: route_id,
                                             s: 0.0,
-                                            speed: 2.2,
+                                            speed: 1.65,
                                             to: tp.exit_deck,
                                         };
                                         b.pos = h.c;

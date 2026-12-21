@@ -99,6 +99,8 @@ pub enum PropKind {
     SpinnerBlade,
     // Shared mounting screw plastic plate indicator
     PlasticDeckTrim,
+    // Distinct beveled upper bonus standup target (v0.4.1)
+    BonusStandup,
 }
 
 #[derive(Clone, Copy, Debug)]

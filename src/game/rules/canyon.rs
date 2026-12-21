@@ -85,6 +85,42 @@ pub fn handle_event(
                 out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 0.9));
                 return out;
             }
+            if let Some(gi) = table.handles.bonus_upper_targets.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(15_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 1.0));
+                if gi < 4 {
+                    prog.gold_vein_hit[gi] = true;
+                    if prog.gold_vein_hit.iter().all(|&x| x) {
+                        prog.gold_vein_hit = [false; 4];
+                        out.advance_mult = true;
+                        out.score += scoring.award(75_000);
+                        out.callout = Some(("GOLD VEIN 75K!".to_string(), 3, 1.9));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    } else {
+                        out.callout = Some(("GOLD VEIN 15K!".to_string(), 1, 1.0));
+                    }
+                }
+                return out;
+            }
+            if let Some(ai) = table.handles.bonus_standups.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(10_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.95));
+                if ai < 3 {
+                    prog.assay_bonus_hit[ai] = true;
+                    if prog.assay_bonus_hit.iter().all(|&x| x) {
+                        prog.assay_bonus_hit = [false; 3];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        out.callout = Some(("ASSAY BONUS 50K!".to_string(), 3, 1.7));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    } else {
+                        out.callout = Some(("ASSAY BONUS 10K!".to_string(), 1, 1.0));
+                    }
+                }
+                return out;
+            }
             let Some(col) = table
                 .lower
                 .colliders
@@ -153,6 +189,19 @@ pub fn handle_event(
                 } else {
                     out.score += scoring.award(30_000);
                     out.sfx.push(SfxEvent::at_nx(SfxKind::RampWhoosh, pos.x, 1.0));
+                }
+            } else if let Some(pi) = table.handles.bonus_rollovers.iter().position(|&s| s == sensor) {
+                out.score += scoring.award(5_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BonusPing, pos.x, 0.9));
+                if pi < 3 {
+                    prog.prospector_lit[pi] = true;
+                    if prog.prospector_lit.iter().all(|&x| x) {
+                        prog.prospector_lit = [false; 3];
+                        out.advance_mult = true;
+                        out.score += scoring.award(50_000);
+                        out.callout = Some(("PROSPECTOR BONUS 50K!".to_string(), 3, 1.8));
+                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
+                    }
                 }
             } else if sensor == table.handles.right_orbit_sensor {
                 scoring.ramps_orbits += 1;
@@ -235,4 +284,12 @@ pub fn tick_timers(table: &TableDef, prog: &mut PlayerProgress, dt: f32) -> Vec<
         }
     }
     cmds
+}
+
+pub fn rotate_lanes(prog: &mut PlayerProgress, right: bool) {
+    if right {
+        prog.prospector_lit.rotate_right(1);
+    } else {
+        prog.prospector_lit.rotate_left(1);
+    }
 }

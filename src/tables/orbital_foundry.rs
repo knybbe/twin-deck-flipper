@@ -8,7 +8,8 @@ use crate::tables::art::{
     INSERT_ARROW_RAMP_2, INSERT_ARROW_R_ORBIT, INSERT_ARROW_SCOOP,
 };
 use crate::tables::shell::{
-    build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seg, IdGen,
+    build_cabinet, left_orbit, mini_deck_walls, post, ramp_mouth, right_orbit, seg, wire_gate,
+    IdGen,
 };
 use crate::tables::{MajorShotRef, RulesId, ShotDef, ShotTarget, TableDef, TableHandles, TableId};
 
@@ -19,6 +20,9 @@ pub const INSERT_OVERDRIVE: u8 = 23;
 pub const INSERT_CORE_RING: u8 = 24;
 pub const INSERT_CAP_BASE: u8 = 25; // 25..=28
 pub const INSERT_KICKBACK: u8 = 29;
+pub const INSERT_COOLANT_LANE_BASE: u8 = 30; // 30..=32
+pub const INSERT_PLASMA_BONUS_BASE: u8 = 33; // 33..=35
+pub const INSERT_BONUS_X_BASE: u8 = 36; // 36..=38
 
 pub const FOOTPRINT: [(f32, f32); 7] = [
     (0.06, 0.40),
@@ -52,7 +56,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.12, 0.12, 0.12, 0.06, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::AcrylicRamp,
         ),
         TransitPath::new(
@@ -65,7 +69,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.0, 0.18, 0.22, 0.16],
             Deck::Upper,
-            Vec2::new(-0.6, 0.3),
+            Vec2::new(-0.48, 0.22),
             PathStyle::AcrylicRamp,
         ),
         TransitPath::new(
@@ -77,7 +81,7 @@ pub fn build() -> TableDef {
             ],
             vec![0.16, 0.10, 0.0],
             Deck::Lower,
-            Vec2::new(0.0, 0.9),
+            Vec2::new(0.0, 0.68),
             PathStyle::Wireform { wires: 2 },
         ),
     ];
@@ -91,13 +95,33 @@ pub fn build() -> TableDef {
     // Left orbit (under-lane beneath Mezzanine!) + Right orbit with Turbine spinner
     let l_orb = left_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.215, true);
     let r_orb = right_orbit(&mut ids, &mut lower_cols, &mut lower_sens, 0.125);
+    let r_arch_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.795, 0.125), (0.795, 0.058), Vec2::new(-1.0, 0.0));
+
+    // 3 upper Coolant Bonus Rollover Lanes at the top arch (v0.4.1)
+    // Flush star rollovers keep the top arch wide open and pinch-free into the left orbit & Mezzanine
+    let coolant_gate = wire_gate(&mut ids, &mut lower_cols, Deck::Lower, (0.600, 0.012), (0.600, 0.145), Vec2::new(-1.0, 0.0));
+    let coolant_xs = [0.524f32, 0.600, 0.676];
+    let mut bonus_rollovers = Vec::new();
+    for &lx in &coolant_xs {
+        let sid = ids.sen();
+        lower_sens.push(Sensor::new(
+            sid,
+            Deck::Lower,
+            Shape::Circle {
+                c: n_to_world(lx, 0.056),
+                r: 0.024,
+            },
+            SensorKind::Rollover,
+        ));
+        bonus_rollovers.push(sid);
+    }
 
     // Mini-deck walls (Reactor Mezzanine): left orbit runs under edges 0, 1, x < 0.28 on edge 2, x < 0.105 on edge 6
     let (md_lower, mut upper_cols) = mini_deck_walls(&mut ids, &FOOTPRINT, &[0, 1, 2, 6], &[]);
     lower_cols.extend(md_lower);
-    // Sloped edge 2 right of concentric orbit exit so zero ball perches flat on ny=0.10
-    lower_cols.push(seg(&mut ids, Deck::Lower, (0.28, 0.10), (0.39, 0.082), 0.0045, ColliderKind::Wall));
-    lower_cols.push(seg(&mut ids, Deck::Lower, (0.39, 0.082), (0.50, 0.10), 0.0045, ColliderKind::Wall));
+    // Sloped edge 2 right of concentric orbit exit so zero ball perches flat on ny=0.10 (no bowl at x=0.28)
+    lower_cols.push(seg(&mut ids, Deck::Lower, (0.268, 0.092), (0.39, 0.074), 0.0045, ColliderKind::Wall));
+    lower_cols.push(seg(&mut ids, Deck::Lower, (0.39, 0.074), (0.50, 0.10), 0.0045, ColliderKind::Wall));
     // Concentric upper-left corner wall r = 0.375 around (0.495, 0.485) -> 0.086 W clear lane around arch!
     let arch_c = Vec2::new(0.495, 0.485);
     let r_in = 0.375f32;
@@ -112,7 +136,7 @@ pub fn build() -> TableDef {
         lower_cols.push(Collider::new(ids.col(), Deck::Lower, Shape::Segment { a: prev, b: cur, thick: 0.0045 }, ColliderKind::Wall));
         prev = cur;
     }
-    lower_cols.push(Collider::new(ids.col(), Deck::Lower, Shape::Segment { a: prev, b: n_to_world(0.28, 0.10), thick: 0.0045 }, ColliderKind::Wall));
+    lower_cols.push(Collider::new(ids.col(), Deck::Lower, Shape::Segment { a: prev, b: n_to_world(0.268, 0.092), thick: 0.0045 }, ColliderKind::Wall));
     // Close front under-wall except Plasma Ramp L chute opening (0.24..0.34)
     lower_cols.push(seg(&mut ids, Deck::Lower, (0.105, 0.40), (0.24, 0.40), 0.0045, ColliderKind::Wall));
     lower_cols.push(seg(&mut ids, Deck::Lower, (0.34, 0.40), (0.50, 0.40), 0.0045, ColliderKind::Wall));
@@ -179,9 +203,9 @@ pub fn build() -> TableDef {
             Deck::Lower,
             n_to_world(0.620, 0.335),
             0.030,
-            Vec2::new(-0.08, 2.4),
+            Vec2::new(-0.06, 1.75),
         )
-        .with_v_cap(3.2),
+        .with_v_cap(2.4),
     );
 
     // Right orbit Turbine spinner at (0.840, 0.300)
@@ -242,6 +266,24 @@ pub fn build() -> TableDef {
         cap_standups.push(cid);
     }
 
+    // Bonus X standup target bank on upper-right wall facing left (v0.4.1)
+    let bonus_x_ys = [0.495f32, 0.540, 0.585];
+    let mut bonus_standups = Vec::new();
+    for (i, &by) in bonus_x_ys.iter().enumerate() {
+        let cid = ids.col();
+        lower_cols.push(Collider::new(
+            cid,
+            Deck::Lower,
+            Shape::Segment {
+                a: n_to_world(0.870, by - 0.017),
+                b: n_to_world(0.870, by + 0.017),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 30 + i as u8 },
+        ));
+        bonus_standups.push(cid);
+    }
+
     // Left kickback in left outlane (0.070, 0.900)
     let kb_sen = ids.sen();
     lower_sens.push(Sensor::new(
@@ -253,7 +295,7 @@ pub fn build() -> TableDef {
             thick: 0.014,
         },
         SensorKind::Kickback {
-            vel: Vec2::new(0.15, -5.2),
+            vel: Vec2::new(0.12, -3.65),
             armed: true,
         },
     ));
@@ -338,10 +380,35 @@ pub fn build() -> TableDef {
             Deck::Upper,
             n_to_world(0.120, 0.165),
             0.030,
-            Vec2::new(0.8, 1.2),
+            Vec2::new(0.60, 0.90),
         )
-        .with_v_cap(2.6),
+        .with_v_cap(1.95),
     );
+
+    // One-way wire gate at Plasma Ramp R exit onto Mezzanine (v0.4.1)
+    let ramp_r_exit_gate = wire_gate(&mut ids, &mut upper_cols, Deck::Upper, (0.440, 0.108), (0.422, 0.190), Vec2::new(-0.97, 0.24));
+
+    // 3 Upper Deck Plasma Bonus Targets flanking Reactor Core (v0.4.1)
+    let plasma_bonus_specs: [((f32, f32), (f32, f32)); 3] = [
+        ((0.198, 0.148), (0.218, 0.184)),
+        ((0.278, 0.114), (0.322, 0.114)),
+        ((0.078, 0.215), (0.078, 0.255)),
+    ];
+    let mut bonus_upper_targets = Vec::new();
+    for (i, &(a, b)) in plasma_bonus_specs.iter().enumerate() {
+        let cid = ids.col();
+        upper_cols.push(Collider::new(
+            cid,
+            Deck::Upper,
+            Shape::Segment {
+                a: n_to_world(a.0, a.1),
+                b: n_to_world(b.0, b.1),
+                thick: 0.006,
+            },
+            ColliderKind::Standup { tag: 40 + i as u8 },
+        ));
+        bonus_upper_targets.push(cid);
+    }
 
     // Coolant standups x2 facing left at (0.535, 0.22) and (0.535, 0.28)
     let mut upper_standups = Vec::new();
@@ -359,6 +426,8 @@ pub fn build() -> TableDef {
         ));
         upper_standups.push(cid);
     }
+
+    let gates = vec![cab.shooter_gate_id, r_arch_gate, coolant_gate, ramp_r_exit_gate];
 
     // Inserts & guiding arrows
     let cyan = hex_rgb(0x00F0FF);
@@ -391,6 +460,45 @@ pub fn build() -> TableDef {
             radius: 0.016,
             rot: 0.0,
             shape: InsertShape::Circle,
+            color: amber,
+        });
+    }
+    let plasma_hi = hex_rgb(0x64FFB8);
+    for (i, &lx) in coolant_xs.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_COOLANT_LANE_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: lx,
+            ny: 0.056,
+            radius: 0.018,
+            rot: 0.0,
+            shape: InsertShape::Circle,
+            color: cyan,
+        });
+    }
+    for (i, &(a, b)) in plasma_bonus_specs.iter().enumerate() {
+        let mx = 0.5 * (a.0 + b.0);
+        let my = 0.5 * (a.1 + b.1);
+        inserts.push(InsertDef {
+            id: INSERT_PLASMA_BONUS_BASE + i as u8,
+            deck: Deck::Upper,
+            nx: if i == 2 { mx + 0.024 } else { mx },
+            ny: if i == 2 { my } else { my + 0.016 },
+            radius: 0.014,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
+            color: plasma_hi,
+        });
+    }
+    for (i, &by) in bonus_x_ys.iter().enumerate() {
+        inserts.push(InsertDef {
+            id: INSERT_BONUS_X_BASE + i as u8,
+            deck: Deck::Lower,
+            nx: 0.838,
+            ny: by,
+            radius: 0.016,
+            rot: 0.0,
+            shape: InsertShape::Diamond,
             color: amber,
         });
     }
@@ -538,6 +646,58 @@ pub fn build() -> TableDef {
             idx: 2 + i as u8,
         });
     }
+    for (i, &lx) in coolant_xs.iter().enumerate() {
+        props.push(PropDef {
+            kind: PropKind::LeafRollover,
+            deck: Deck::Lower,
+            nx: lx,
+            ny: 0.056,
+            z_off: 0.0,
+            rot: 0.0,
+            scale: 0.90,
+            insert_id: INSERT_COOLANT_LANE_BASE + i as u8,
+            collider_id: None,
+            sensor_id: Some(bonus_rollovers[i]),
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
+    for (i, &(a, b)) in plasma_bonus_specs.iter().enumerate() {
+        let rot = (-(b.1 - a.1) * 2.0).atan2(b.0 - a.0);
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Upper,
+            nx: 0.5 * (a.0 + b.0),
+            ny: 0.5 * (a.1 + b.1),
+            z_off: 0.0,
+            rot,
+            scale: 0.85,
+            insert_id: INSERT_PLASMA_BONUS_BASE + i as u8,
+            collider_id: Some(bonus_upper_targets[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: i as u8,
+        });
+    }
+    for (i, &by) in bonus_x_ys.iter().enumerate() {
+        props.push(PropDef {
+            kind: PropKind::BonusStandup,
+            deck: Deck::Lower,
+            nx: 0.870,
+            ny: by,
+            z_off: 0.0,
+            rot: -core::f32::consts::FRAC_PI_2,
+            scale: 0.85,
+            insert_id: INSERT_BONUS_X_BASE + i as u8,
+            collider_id: Some(bonus_standups[i]),
+            sensor_id: None,
+            hole_id: None,
+            light: None,
+            idx: 3 + i as u8,
+        });
+    }
 
     let shots = vec![
         ShotDef { name: "left_orbit", kind: ShotTarget::Sensor(l_orb) },
@@ -553,6 +713,9 @@ pub fn build() -> TableDef {
         ShotDef { name: "coolant_standups", kind: ShotTarget::AnyCollider(upper_standups.clone()) },
         ShotDef { name: "capacitor_bank", kind: ShotTarget::AnyCollider(cap_standups.clone()) },
         ShotDef { name: "slingshots", kind: ShotTarget::AnyCollider(cab.sling_ids.clone()) },
+        ShotDef { name: "coolant_lanes", kind: ShotTarget::AnySensor(bonus_rollovers.clone()) },
+        ShotDef { name: "plasma_bonus_targets", kind: ShotTarget::AnyCollider(bonus_upper_targets.clone()) },
+        ShotDef { name: "bonus_x_bank", kind: ShotTarget::AnyCollider(bonus_standups.clone()) },
     ];
 
     TableDef {
@@ -646,6 +809,11 @@ pub fn build() -> TableDef {
             vari_collider: None,
             cart_lane_sensor: None,
             beacon_sensor: None,
+            bonus_standups,
+            bonus_rollovers,
+            bonus_upper_targets,
+            bonus_upper_lane: None,
+            gates,
             skill_rollover_sensor: Some(skill_ro),
         },
     }

@@ -54,6 +54,12 @@ pub struct Collider {
     pub flash_timer: f32,
     /// For RotatingDoor: cumulative spin angle (radians).
     pub door_spin: f32,
+    /// For one-way wire Gate: dynamic hinge swing angle (radians, 0 = rest).
+    pub gate_angle: f32,
+    /// For one-way wire Gate: angular velocity (rad/s).
+    pub gate_omega: f32,
+    /// For one-way wire Gate: debounce timer between GatePass events.
+    pub gate_cooldown: f32,
 }
 
 impl Collider {
@@ -76,6 +82,9 @@ impl Collider {
             pending_up: false,
             flash_timer: 0.0,
             door_spin: 0.0,
+            gate_angle: 0.0,
+            gate_omega: 0.0,
+            gate_cooldown: 0.0,
         }
     }
 
@@ -175,7 +184,7 @@ impl Collider {
                 // Gravity/spring return slope keeps ball gently returning toward rest
                 if self.kin_disp > 0.0 || self.kin_vel != 0.0 {
                     // Gentle lane return acceleration (back toward rest) + friction
-                    self.kin_vel -= 2.4 * dt;
+                    self.kin_vel -= 1.55 * dt;
                     self.kin_vel *= (1.0 - 0.85 * dt).max(0.0);
                     self.kin_disp += self.kin_vel * dt;
                     if self.kin_disp >= travel {
@@ -213,10 +222,34 @@ impl Collider {
         }
     }
 
-    /// Tick non-dynamic visual animation timers (drop-target sink, flash, door spin).
+    /// Tick non-dynamic visual animation timers (drop-target sink, flash, door spin, wire gate swing).
     pub fn tick_visual(&mut self, dt: f32) {
         if self.flash_timer > 0.0 {
             self.flash_timer = (self.flash_timer - dt).max(0.0);
+        }
+        if self.gate_cooldown > 0.0 {
+            self.gate_cooldown = (self.gate_cooldown - dt).max(0.0);
+        }
+        if matches!(self.kind, ColliderKind::Gate)
+            && (self.gate_angle.abs() > 1e-4 || self.gate_omega.abs() > 1e-4)
+        {
+            // Spring-damped return to rest wire bar (0.0)
+            let k = 85.0f32;
+            let damp = 10.5f32;
+            let acc = -k * self.gate_angle - damp * self.gate_omega;
+            self.gate_omega += acc * dt;
+            self.gate_angle += self.gate_omega * dt;
+            if self.gate_angle < 0.0 {
+                self.gate_angle = 0.0;
+                if self.gate_omega < -0.5 {
+                    self.gate_omega = -self.gate_omega * 0.22;
+                } else {
+                    self.gate_omega = 0.0;
+                }
+            } else if self.gate_angle > 1.40 {
+                self.gate_angle = 1.40;
+                self.gate_omega = 0.0;
+            }
         }
         if let ColliderKind::DropTarget { sink, .. } = &mut self.kind {
             let goal = if self.target_down { 1.0 } else { 0.0 };

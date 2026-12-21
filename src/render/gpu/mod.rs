@@ -11,7 +11,7 @@ use std::num::NonZeroU64;
 use wgpu::util::DeviceExt;
 
 pub const SHADOW_SIZE: u32 = 1024;
-pub const MAX_DRAWS: usize = 256;
+pub const MAX_DRAWS: usize = 512;
 pub const MAX_PARTICLES: usize = 256;
 
 pub struct GpuMesh {
@@ -1131,6 +1131,21 @@ impl GpuRenderer {
         }
         for (i, ins) in table.art.inserts.iter().enumerate() {
             add(StaticMeshId::Insert(i), mesh::insert_shape_mesh(ins.shape, ins.radius));
+        }
+        for (gi, &gid) in table.handles.gates.iter().enumerate() {
+            if let Some(col) = table
+                .lower
+                .colliders
+                .iter()
+                .chain(table.upper.colliders.iter())
+                .find(|c| c.id == gid)
+            {
+                if let crate::physics::Shape::Segment { a, b, .. } = col.shape {
+                    let len = a.dist(b);
+                    add(StaticMeshId::GateFrame(gi), mesh::wire_gate_frame_mesh(len));
+                    add(StaticMeshId::GateLoop(gi), mesh::wire_gate_loop_mesh(len));
+                }
+            }
         }
 
         let texs = generate_table_textures_with_art(table, art);
