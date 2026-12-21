@@ -104,6 +104,15 @@ export function tdf_return_to_picker() {
 }
 
 /**
+ * @param {string} mode
+ */
+export function tdf_set_ball_speed(mode) {
+    const ptr0 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.tdf_set_ball_speed(ptr0, len0);
+}
+
+/**
  * @param {number} side
  * @param {boolean} down
  */

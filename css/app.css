@@ -901,6 +901,9 @@ dialog h2 {
   border: 1px solid var(--ngl-border);
   background: var(--ngl-bg);
 }
+.tdf-slot-speed {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .tdf-slot-pbtn {
   min-width: 44px;
   min-height: 38px;

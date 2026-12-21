@@ -343,6 +343,17 @@ export class PinballAudio {
       case 'Rollover':
         this._tone(1040, 1280, 0.06, 'sine', gv * 0.5, pan);
         break;
+      case 'GateClink':
+        // Crisp metallic hinged wire-gate clink
+        this._tone(3180, 2420, 0.038, 'triangle', gv * 0.34, pan);
+        this._tone(4720, 3960, 0.026, 'sine', gv * 0.22, pan);
+        this._noise(0.014, gv * 0.26, 3800, pan);
+        break;
+      case 'BonusPing':
+        // Sparkling upper-playfield bonus chime ping
+        this._tone(987.77, 1318.51, 0.14, 'sine', gv * 0.62, pan);
+        this._tone(1975.53, 1975.53, 0.11, 'triangle', gv * 0.22, pan);
+        break;
       default:
         break;
     }
