@@ -84,11 +84,11 @@ impl LightRig {
             self.count += 1;
         }
 
-        // Warm GI lamps near the flippers and mid playfield so metal & balls always shine
+        // Focused GI accent lamps near the flippers and mid playfield (lower wash for punchy contrast!)
         for &(nx, ny, z, r, inten) in &[
-            (0.24f32, 0.80f32, 0.16f32, 0.65f32, 1.15f32),
-            (0.66, 0.80, 0.16, 0.65, 1.15),
-            (0.45, 0.34, 0.32, 0.85, 1.25),
+            (0.24f32, 0.82f32, 0.15f32, 0.58f32, 0.68f32),
+            (0.66, 0.82, 0.15, 0.58, 0.68),
+            (0.45, 0.34, 0.30, 0.78, 0.62),
         ] {
             if self.count >= MAX_POINT_LIGHTS {
                 break;

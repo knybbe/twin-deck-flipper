@@ -381,7 +381,7 @@ impl Game {
                 } else {
                     None
                 };
-                let p = self.plunger.release(explicit).max(0.50);
+                let p = self.plunger.release(explicit).max(0.35);
                 cmds.push(PhysCmd::PlungerRelease(p));
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::PlungerRelease, 0.93, 1.0));
                 self.phase = GamePhase::Live;

@@ -21,6 +21,27 @@ fn camera_frames_full_cabinet_all_viewports() {
             "Cabinet clipped at viewport {w}x{h}!"
         );
     }
+    // Confirm portrait phones fill ~92-96% of viewport width
+    for (w, h) in [(360.0f32, 780.0f32), (390.0, 844.0), (412.0, 915.0), (430.0, 932.0)] {
+        let cam = Camera::fit_cabinet(w / h, 0.0, 0.0);
+        let mut min_x = f32::MAX;
+        let mut max_x = f32::MIN;
+        for x in [-0.056f32, 1.056] {
+            for y in [-0.095f32, 2.04] {
+                for z in [-0.01f32, 0.13] {
+                    let clip = cam.view_proj * glam::Vec4::from((twin_deck_flipper::render::camera::table_to_world(glam::Vec3::new(x, y, z)), 1.0));
+                    let nx = clip.x / clip.w;
+                    min_x = min_x.min(nx);
+                    max_x = max_x.max(nx);
+                }
+            }
+        }
+        let width_frac = 0.5 * (max_x - min_x);
+        assert!(
+            (0.90..=0.98).contains(&width_frac),
+            "Portrait {w}x{h} cabinet width fraction {width_frac:.3} outside target 0.90..=0.98!"
+        );
+    }
 }
 
 #[test]

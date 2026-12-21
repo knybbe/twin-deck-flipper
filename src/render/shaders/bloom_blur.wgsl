@@ -29,10 +29,11 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let step_uv = params.dir_texel.xy;
-    var acc = textureSample(src_tex, src_samp, in.uv).rgb * 0.227027;
-    acc += textureSample(src_tex, src_samp, in.uv + step_uv * 1.384615).rgb * 0.316216;
-    acc += textureSample(src_tex, src_samp, in.uv - step_uv * 1.384615).rgb * 0.316216;
-    acc += textureSample(src_tex, src_samp, in.uv + step_uv * 3.230769).rgb * 0.070270;
-    acc += textureSample(src_tex, src_samp, in.uv - step_uv * 3.230769).rgb * 0.070270;
+    // Tight crisp arcade halo kernel (avoids broad hazy fog over the playfield!)
+    var acc = textureSample(src_tex, src_samp, in.uv).rgb * 0.30;
+    acc += textureSample(src_tex, src_samp, in.uv + step_uv * 0.95).rgb * 0.27;
+    acc += textureSample(src_tex, src_samp, in.uv - step_uv * 0.95).rgb * 0.27;
+    acc += textureSample(src_tex, src_samp, in.uv + step_uv * 2.10).rgb * 0.08;
+    acc += textureSample(src_tex, src_samp, in.uv - step_uv * 2.10).rgb * 0.08;
     return vec4<f32>(acc, 1.0);
 }

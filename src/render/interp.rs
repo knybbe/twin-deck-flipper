@@ -3,10 +3,15 @@ use crate::tables::geom3::{phys_to_table3, upper_z_for_table};
 use crate::tables::TableDef;
 use glam::{Quat, Vec3};
 
+/// Visual chrome ball radius (~18% larger than physics radius for crisp mobile readability).
+pub const VISUAL_BALL_R: f32 = BALL_R * 1.18;
+
 #[derive(Clone, Debug)]
 pub struct BallPose {
     pub id: BallId,
     pub pos_table: Vec3,
+    pub deck_z: f32,
+    pub speed: f32,
     pub rot: Quat,
 }
 
@@ -14,6 +19,8 @@ pub struct BallPose {
 pub struct InterpState {
     pub prev_balls: Vec<(BallId, Vec3)>,
     pub cur_balls: Vec<(BallId, Vec3)>,
+    pub cur_meta: Vec<(BallId, f32, f32)>, // (id, deck_z, speed)
+    pub trails: Vec<(BallId, Vec<Vec3>)>,
     pub ball_rots: Vec<(BallId, Quat)>,
     pub prev_flippers: Vec<(u32, f32)>,
     pub cur_flippers: Vec<(u32, f32)>,
@@ -23,47 +30,62 @@ impl InterpState {
     pub fn snapshot(&mut self, world: &World, table: &TableDef) {
         self.prev_balls = self.cur_balls.clone();
         self.cur_balls.clear();
+        self.cur_meta.clear();
         for b in &world.balls {
-            let tp = match b.mode {
+            let (tp, deck_z) = match b.mode {
                 BallMode::Free { deck } => {
-                    let z = match deck {
-                        Deck::Lower => BALL_R,
-                        Deck::Upper => upper_z_for_table(table.upper_extra_pitch_deg, b.pos.y * 0.5) + BALL_R,
+                    let dz = match deck {
+                        Deck::Lower => 0.0,
+                        Deck::Upper => upper_z_for_table(table.upper_extra_pitch_deg, b.pos.y * 0.5),
                     };
-                    Vec3::from_array(phys_to_table3(b.pos, z))
+                    (Vec3::from_array(phys_to_table3(b.pos, dz + VISUAL_BALL_R)), dz)
                 }
-                BallMode::InPlunger => Vec3::from_array(phys_to_table3(b.pos, BALL_R)),
+                BallMode::InPlunger => (Vec3::from_array(phys_to_table3(b.pos, VISUAL_BALL_R)), 0.0),
                 BallMode::Captured { hole, .. } => {
                     let h = world.holes.iter().find(|x| x.id == hole);
-                    let (pos, z) = match h {
+                    let (pos, dz) = match h {
                         Some(hl) => {
                             let dz = match hl.deck {
                                 Deck::Lower => -0.012,
                                 Deck::Upper => upper_z_for_table(table.upper_extra_pitch_deg, hl.c.y * 0.5) - 0.012,
                             };
-                            (hl.c, dz + BALL_R)
+                            (hl.c, dz)
                         }
-                        None => (b.pos, BALL_R),
+                        None => (b.pos, -0.012),
                     };
-                    Vec3::from_array(phys_to_table3(pos, z))
+                    (Vec3::from_array(phys_to_table3(pos, dz + VISUAL_BALL_R)), dz)
                 }
                 BallMode::Transit { path, s, .. } => {
                     if let Some(tp) = world.path_by_id(path) {
                         let (p2, h) = tp.sample_3d_pos(s);
-                        Vec3::from_array(phys_to_table3(p2, h + BALL_R))
+                        (Vec3::from_array(phys_to_table3(p2, h + VISUAL_BALL_R)), h)
                     } else {
-                        Vec3::from_array(phys_to_table3(b.pos, BALL_R))
+                        (Vec3::from_array(phys_to_table3(b.pos, VISUAL_BALL_R)), 0.0)
                     }
                 }
             };
+            let spd = b.vel.len();
             self.cur_balls.push((b.id, tp));
+            self.cur_meta.push((b.id, deck_z, spd));
+
+            // Compact motion trail ring (6 recent positions) for fast-moving balls
+            if let Some((_, hist)) = self.trails.iter_mut().find(|(id, _)| *id == b.id) {
+                if hist.last().is_none_or(|p| p.distance_squared(tp) > 0.25) {
+                    hist.clear();
+                }
+                hist.push(tp);
+                if hist.len() > 7 {
+                    hist.remove(0);
+                }
+            } else {
+                self.trails.push((b.id, vec![tp]));
+            }
 
             // Integrate rolling spin quaternion about z_hat x v_hat
             let v3 = Vec3::new(b.vel.x, -b.vel.y, 0.0);
-            let spd = v3.length();
             if spd > 0.01 {
                 let axis = Vec3::Z.cross(v3 / spd).normalize_or_zero();
-                let d_ang = (spd / BALL_R) * DT_TICK;
+                let d_ang = (spd / VISUAL_BALL_R) * DT_TICK;
                 let dq = Quat::from_axis_angle(axis, d_ang);
                 if let Some((_, q)) = self.ball_rots.iter_mut().find(|(id, _)| *id == b.id) {
                     *q = (dq * *q).normalize();
@@ -75,6 +97,7 @@ impl InterpState {
             }
         }
         self.ball_rots.retain(|(id, _)| self.cur_balls.iter().any(|(cid, _)| cid == id));
+        self.trails.retain(|(id, _)| self.cur_balls.iter().any(|(cid, _)| cid == id));
 
         self.prev_flippers = self.cur_flippers.clone();
         self.cur_flippers.clear();
@@ -98,12 +121,17 @@ impl InterpState {
                 } else {
                     prev.lerp(cur, a)
                 };
+                let (deck_z, speed) = self
+                    .cur_meta
+                    .iter()
+                    .find(|(mid, _, _)| *mid == id)
+                    .map_or((0.0, 0.0), |(_, dz, sp)| (*dz, *sp));
                 let rot = self
                     .ball_rots
                     .iter()
                     .find(|(rid, _)| *rid == id)
                     .map_or(Quat::IDENTITY, |(_, q)| *q);
-                BallPose { id, pos_table: pos, rot }
+                BallPose { id, pos_table: pos, deck_z, speed, rot }
             })
             .collect()
     }

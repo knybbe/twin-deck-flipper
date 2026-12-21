@@ -92,19 +92,21 @@ pub fn build() -> TableDef {
         build_lower_shell(&mut ids, &[(0.155, 0.255), (0.645, 0.745)], SLING_KICK_SPEED);
     let (mut upper, udrain_id) = build_upper_shell(&mut ids, return_rail_id, None, None);
 
-    // Centre lane posts + Plasma Turbine spinner
-    lower.colliders.push(seg(&mut ids, Deck::Lower, (0.39, 0.51), (0.39, 0.58), 0.006, ColliderKind::Rubber));
-    lower.colliders.push(seg(&mut ids, Deck::Lower, (0.51, 0.51), (0.51, 0.58), 0.006, ColliderKind::Rubber));
-    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.39, 0.58), r: 0.008 }, ColliderKind::Rubber));
-    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.51, 0.58), r: 0.008 }, ColliderKind::Rubber));
+    // Centre lane posts + Plasma Turbine spinner (wide 0.15 lane so coil kicker clears cleanly)
+    lower.colliders.push(seg(&mut ids, Deck::Lower, (0.375, 0.52), (0.375, 0.585), 0.006, ColliderKind::Rubber));
+    lower.colliders.push(seg(&mut ids, Deck::Lower, (0.525, 0.52), (0.525, 0.585), 0.006, ColliderKind::Rubber));
+    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.375, 0.52), r: 0.008 }, ColliderKind::Rubber));
+    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.525, 0.52), r: 0.008 }, ColliderKind::Rubber));
+    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.375, 0.585), r: 0.008 }, ColliderKind::Rubber));
+    lower.colliders.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: n_to_world(0.525, 0.585), r: 0.008 }, ColliderKind::Rubber));
 
     let spinner_id = ids.sen();
     lower.sensors.push(Sensor::new(
         spinner_id,
         Deck::Lower,
         Shape::Segment {
-            a: n_to_world(0.395, 0.545),
-            b: n_to_world(0.505, 0.545),
+            a: n_to_world(0.382, 0.550),
+            b: n_to_world(0.518, 0.550),
             thick: 0.010,
         },
         SensorKind::Spinner {
@@ -115,14 +117,14 @@ pub fn build() -> TableDef {
         },
     ));
 
-    // Coil kicker behind spinner lane
+    // Coil kicker behind spinner lane (r 0.026 so gap to posts >= 2.6 * BALL_R!)
     let coil_id = ids.col();
     lower.colliders.push(Collider::new(
         coil_id,
         Deck::Lower,
         Shape::Circle {
-            c: n_to_world(0.45, 0.495),
-            r: 0.030,
+            c: n_to_world(0.45, 0.502),
+            r: 0.026,
         },
         ColliderKind::Bumper,
     ));
@@ -454,21 +456,21 @@ pub fn build() -> TableDef {
         art: ArtSpec {
             seed: 0x0B17_F00D,
             palette: Palette {
-                primary: hex_rgb(0x4A525C),
-                secondary: hex_rgb(0x9AA3AD),
-                accent: hex_rgb(0x00E5FF),
-                glow: hex_rgb(0xFFB000),
-                stone_or_dark: hex_rgb(0x121315),
-                upper_tint: [0.22, 0.28, 0.34, 0.42],
-                rim_glow: hex_rgb(0x00E5FF),
-                rail_metal: [0.85, 0.89, 0.94],
-                rail_rough: 0.18,
+                primary: hex_rgb(0x121720),
+                secondary: hex_rgb(0x1E2633),
+                accent: hex_rgb(0x00F0FF),
+                glow: hex_rgb(0xFFB800),
+                stone_or_dark: hex_rgb(0x080A0F),
+                upper_tint: [0.08, 0.24, 0.34, 0.14],
+                rim_glow: hex_rgb(0x00F0FF),
+                rail_metal: [0.88, 0.93, 0.99],
+                rail_rough: 0.14,
             },
             inserts,
-            gi_color_dark: [0.78, 0.90, 1.0],
+            gi_color_dark: [0.72, 0.90, 1.0],
             gi_color_light: [0.95, 0.97, 1.0],
-            accent_hex: "#00E5FF",
-            card_colors: ["#4A525C", "#00E5FF", "#FFB000"],
+            accent_hex: "#00F0FF",
+            card_colors: ["#121720", "#00F0FF", "#FFB800"],
         },
         lower,
         upper,

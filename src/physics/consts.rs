@@ -6,29 +6,33 @@ pub const TABLE_W: f32 = 1.0;
 pub const TABLE_L: f32 = 2.0;
 
 pub const BALL_R: f32 = 0.026;
-pub const GRAVITY_LOWER: f32 = 3.2;
-pub const GRAVITY_UPPER: f32 = 3.6;
-pub const GRAVITY_UPPER_STEEP: f32 = 4.2;
-pub const V_MAX: f32 = 6.0;
+pub const GRAVITY_LOWER: f32 = 3.6;
+pub const GRAVITY_UPPER: f32 = 4.0;
+pub const GRAVITY_UPPER_STEEP: f32 = 4.6;
+pub const V_MAX: f32 = 6.2;
 
-pub const WALL_RESTITUTION: f32 = 0.45;
-pub const WALL_FRICTION: f32 = 0.10;
-pub const RUBBER_RESTITUTION: f32 = 0.75;
-pub const FLIPPER_RESTITUTION: f32 = 0.55;
-pub const FLIPPER_FRICTION: f32 = 0.20;
+pub const WALL_RESTITUTION: f32 = 0.48;
+pub const WALL_FRICTION: f32 = 0.04;
+pub const RUBBER_RESTITUTION: f32 = 0.80;
+pub const FLIPPER_RESTITUTION: f32 = 0.60;
+pub const FLIPPER_FRICTION: f32 = 0.16;
 pub const BALL_BALL_RESTITUTION: f32 = 0.90;
-pub const ROLLING_DRAG: f32 = 0.12;
+pub const ROLLING_DRAG: f32 = 0.08;
 
-pub const BUMPER_KICK_SPEED: f32 = 2.4;
+pub const BUMPER_KICK_SPEED: f32 = 2.7;
 pub const BUMPER_MIN_VN: f32 = 0.15;
-pub const SLING_KICK_SPEED: f32 = 1.8;
+pub const SLING_KICK_SPEED: f32 = 2.1;
 pub const SLING_MIN_VN: f32 = 0.25;
 
-pub const FLIPPER_OMEGA_UP: f32 = 28.0;
-pub const FLIPPER_OMEGA_DOWN: f32 = 20.0;
+pub const FLIPPER_OMEGA_UP: f32 = 30.0;
+pub const FLIPPER_OMEGA_DOWN: f32 = 22.0;
 
-pub const PLUNGER_V_MIN: f32 = 1.2;
-pub const PLUNGER_V_RANGE: f32 = 4.6;
+pub const PLUNGER_V_MIN: f32 = 4.30;
+pub const PLUNGER_V_RANGE: f32 = 1.90;
+
+pub const WATCHDOG_MIN_DISP: f32 = 0.04;
+pub const WATCHDOG_TIMEOUT_SECS: f32 = 1.2;
+pub const WATCHDOG_KICK_SPEED: f32 = 1.85;
 
 pub const NUDGE_DV_X: f32 = 0.55;
 pub const NUDGE_DV_Y: f32 = -0.15;

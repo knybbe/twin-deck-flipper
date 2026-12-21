@@ -31,6 +31,8 @@ pub struct Ball {
     pub mode: BallMode,
     pub passed_plunger_gate: bool,
     pub last_sensor: Option<u32>,
+    pub watchdog_anchor: Vec2,
+    pub watchdog_timer: f32,
 }
 
 impl Ball {
@@ -43,6 +45,8 @@ impl Ball {
             mode,
             passed_plunger_gate: false,
             last_sensor: None,
+            watchdog_anchor: pos,
+            watchdog_timer: 0.0,
         }
     }
 

@@ -22,8 +22,9 @@ if grep -rn '%' web/index.html web/js/; then
 fi
 echo "    Zero '%' OK."
 
-echo "==> 3. Running cargo test..."
+echo "==> 3. Running cargo test (including 4-table physics soak)..."
 cargo test
+cargo test --test physics_soak -- --nocapture
 
 echo "==> 4. Running cargo clippy (host)..."
 cargo clippy --all-targets -- -D warnings

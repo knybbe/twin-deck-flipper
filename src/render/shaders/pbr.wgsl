@@ -65,6 +65,16 @@ fn sample_shadow_pcf(shadow_pos: vec4<f32>, bias: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.table_z < obj.emissive_clip.w) {
+        discard;
+    }
+    // Unlit soft contact shadow disc directly beneath each chrome ball
+    if (obj.flags.w < -0.5) {
+        let d = length(in.uv - vec2<f32>(0.5)) * 2.0;
+        let soft = pow(clamp(1.0 - d, 0.0, 1.0), 2.1);
+        return vec4<f32>(0.0, 0.0, 0.0, obj.base_color.a * soft);
+    }
+
     let tex_mode = obj.flags.x;
     let use_tex = tex_mode > 0.5;
 
@@ -84,14 +94,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (use_tex) {
         albedo = albedo * srgb_to_linear(a_smp.rgb);
         if (tex_mode > 1.5 && tex_mode < 2.5) {
-            // Crystal-clear tinted acrylic Upper Deck plate so Lower Deck artwork shows clearly underneath
-            alpha = clamp(a_smp.a * 0.44, 0.12, 0.48);
+            // Crystal-clear acrylic Upper Deck plate (0.12-0.16 center alpha, bold glowing edges)
+            alpha = clamp(a_smp.a, 0.11, 0.90);
         }
         ao = orm_smp.r;
         roughness = orm_smp.g;
         metallic = orm_smp.b;
         clearcoat = max(clearcoat, orm_smp.a);
-        emissive = emissive + srgb_to_linear(e_smp) * (1.35 * frame.post_params.w);
+        emissive = emissive + srgb_to_linear(e_smp) * (1.85 * frame.post_params.w);
     }
 
     // Safe tangent-space normal construction
@@ -164,8 +174,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         alpha = clamp(alpha + rim * 0.30, 0.03, 0.85);
     }
 
-    if (in.table_z < obj.emissive_clip.w) {
-        discard;
-    }
     return vec4<f32>(max(color, vec3<f32>(0.0)), alpha);
 }

@@ -83,7 +83,7 @@ pub fn build() -> TableDef {
     ];
 
     let (mut lower, drain_id, pgate_id, l_orb, r_orb) =
-        build_lower_shell(&mut ids, &[(0.625, 0.695)], SLING_KICK_SPEED);
+        build_lower_shell(&mut ids, &[(0.620, 0.700)], SLING_KICK_SPEED);
     let (mut upper, udrain_id) = build_upper_shell(
         &mut ids,
         return_rail_id,
@@ -422,21 +422,21 @@ pub fn build() -> TableDef {
         art: ArtSpec {
             seed: 0xCA47_601D,
             palette: Palette {
-                primary: hex_rgb(0xC1663C),
-                secondary: hex_rgb(0x1F6B4F),
-                accent: hex_rgb(0xFFD34D),
-                glow: hex_rgb(0xFFB347),
-                stone_or_dark: hex_rgb(0xE8C9A0),
-                upper_tint: [0.58, 0.36, 0.12, 0.34],
-                rim_glow: hex_rgb(0xFFD34D),
-                rail_metal: hex_rgb(0xD8A846),
-                rail_rough: 0.24,
+                primary: hex_rgb(0x2E1810),
+                secondary: hex_rgb(0x0D3324),
+                accent: hex_rgb(0xFFD84A),
+                glow: hex_rgb(0xFF9F2E),
+                stone_or_dark: hex_rgb(0x1B0E09),
+                upper_tint: [0.68, 0.44, 0.14, 0.13],
+                rim_glow: hex_rgb(0xFFD84A),
+                rail_metal: hex_rgb(0xEAC04B),
+                rail_rough: 0.18,
             },
             inserts,
-            gi_color_dark: [1.0, 0.86, 0.65],
+            gi_color_dark: [1.0, 0.86, 0.62],
             gi_color_light: [1.0, 0.94, 0.84],
-            accent_hex: "#FFD34D",
-            card_colors: ["#C1663C", "#1F6B4F", "#FFD34D"],
+            accent_hex: "#FFD84A",
+            card_colors: ["#2E1810", "#0D3324", "#FFD84A"],
         },
         lower,
         upper,

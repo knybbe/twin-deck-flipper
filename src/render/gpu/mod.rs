@@ -1057,6 +1057,7 @@ impl GpuRenderer {
         };
         add(StaticMeshId::LowerPlayfield, mesh::lower_playfield_mesh());
         add(StaticMeshId::UpperPlayfield, mesh::upper_deck_plate(table.upper_extra_pitch_deg));
+        add(StaticMeshId::UpperFrame, mesh::upper_deck_frame_mesh(table.upper_extra_pitch_deg));
         add(StaticMeshId::CabinetBody, mesh::cabinet_body_mesh());
         add(StaticMeshId::CabinetRails, mesh::cabinet_rails_mesh());
         add(StaticMeshId::CabinetGlass, mesh::cabinet_glass_mesh());
@@ -1065,13 +1066,18 @@ impl GpuRenderer {
         add(StaticMeshId::UpperWalls, mesh::build_deck_walls_mesh(&table.upper.colliders, |ny| crate::tables::geom3::upper_z_for_table(ep, ny)));
         add(StaticMeshId::Slingshots, mesh::build_slingshots_mesh());
         add(StaticMeshId::Pillar, mesh::pillar_mesh(0.148));
-        add(StaticMeshId::LowerFlipperL, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.034));
-        add(StaticMeshId::LowerFlipperR, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.034));
+        add(StaticMeshId::LowerFlipperL, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.036));
+        add(StaticMeshId::LowerFlipperR, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.036));
+        add(StaticMeshId::LowerFlipperRubberL, mesh::flipper_rubber_mesh(0.115, 0.022, 0.012, 0.036));
+        add(StaticMeshId::LowerFlipperRubberR, mesh::flipper_rubber_mesh(0.115, 0.022, 0.012, 0.036));
         if let (Some(lf), Some(rf)) = (table.upper.flippers.first(), table.upper.flippers.get(1)) {
-            add(StaticMeshId::UpperFlipperL, mesh::flipper_mesh(lf.len, lf.r_base, lf.r_tip, 0.030));
-            add(StaticMeshId::UpperFlipperR, mesh::flipper_mesh(rf.len, rf.r_base, rf.r_tip, 0.030));
+            add(StaticMeshId::UpperFlipperL, mesh::flipper_mesh(lf.len, lf.r_base, lf.r_tip, 0.032));
+            add(StaticMeshId::UpperFlipperR, mesh::flipper_mesh(rf.len, rf.r_base, rf.r_tip, 0.032));
+            add(StaticMeshId::UpperFlipperRubberL, mesh::flipper_rubber_mesh(lf.len, lf.r_base, lf.r_tip, 0.032));
+            add(StaticMeshId::UpperFlipperRubberR, mesh::flipper_rubber_mesh(rf.len, rf.r_base, rf.r_tip, 0.032));
         }
-        add(StaticMeshId::BallSphere, mesh::uv_sphere(crate::physics::BALL_R, 16, 24));
+        add(StaticMeshId::BallSphere, mesh::uv_sphere(crate::render::interp::VISUAL_BALL_R, 18, 28));
+        add(StaticMeshId::BallShadow, mesh::ball_shadow_quad(crate::render::interp::VISUAL_BALL_R * 1.48));
         add(StaticMeshId::Spring, mesh::helical_spring_mesh(0.013, 0.0028, 8.0, 72));
         add(StaticMeshId::PlungerRod, mesh::plunger_rod_mesh());
         add(StaticMeshId::KiuasStones, mesh::kiuas_stones_mesh());

@@ -40,28 +40,26 @@ impl Camera {
     pub fn fit_cabinet(aspect: f32, shake_x: f32, shake_y: f32) -> Self {
         let aspect = aspect.clamp(0.35, 3.8);
 
-        // Cabinet outer bounding box in table coordinates (slightly padded around lockbar & rails)
+        // Cabinet outer bounding box in table coordinates (tight fit around lockbar & siderails)
         let corners_table = [
-            Vec3::new(-0.075, -0.115, -0.02),
-            Vec3::new(1.075, -0.115, -0.02),
-            Vec3::new(-0.075, 2.06, -0.02),
-            Vec3::new(1.075, 2.06, -0.02),
-            Vec3::new(-0.075, -0.115, 0.14),
-            Vec3::new(1.075, -0.115, 0.14),
-            Vec3::new(-0.075, 2.06, 0.45),
-            Vec3::new(1.075, 2.06, 0.45),
+            Vec3::new(-0.056, -0.095, -0.01),
+            Vec3::new(1.056, -0.095, -0.01),
+            Vec3::new(-0.056, 2.04, -0.01),
+            Vec3::new(1.056, 2.04, -0.01),
+            Vec3::new(-0.056, -0.095, 0.13),
+            Vec3::new(1.056, -0.095, 0.13),
+            Vec3::new(-0.056, 2.04, 0.43),
+            Vec3::new(1.056, 2.04, 0.43),
         ];
         let corners: [Vec3; 8] = corners_table.map(table_to_world);
 
-        // Portrait phones view slightly steeper so upper deck doesn't hide too much lower deck;
-        // desktop landscape uses dramatic ~48-52 deg player perspective.
+        // Portrait phones fill ~92-96% of viewport width & maximize vertical height between HUD and L/R buttons
         let (fov_deg, elev_deg, pad_top, pad_bot, pad_side) = if aspect < 0.78 {
-            // Mobile portrait: fit full width cleanly while leaving compact HUD header and bottom flipper bar margin
-            (40.0f32, 59.0f32, 0.12f32, 0.14f32, 0.05f32)
+            (39.0f32, 62.0f32, 0.085f32, 0.115f32, 0.024f32)
         } else if aspect < 1.15 {
-            (40.0f32, 55.0f32, 0.10f32, 0.10f32, 0.05f32)
+            (40.0f32, 55.0f32, 0.09f32, 0.09f32, 0.04f32)
         } else {
-            (38.0f32, 48.0f32, 0.08f32, 0.06f32, 0.05f32)
+            (38.0f32, 48.0f32, 0.07f32, 0.06f32, 0.04f32)
         };
         let fov_y = fov_deg.to_radians();
         let elev = elev_deg.to_radians();

@@ -39,10 +39,10 @@ pub fn build() -> TableDef {
         TransitPath::new(
             ferry_lift_id,
             vec![
-                n_to_world(0.20, 0.025),
-                n_to_world(0.20, 0.03),
-                n_to_world(0.24, 0.05),
-                n_to_world(0.30, 0.075),
+                n_to_world(0.20, 0.072),
+                n_to_world(0.20, 0.072),
+                n_to_world(0.24, 0.075),
+                n_to_world(0.30, 0.085),
             ],
             vec![0.0, 0.22, 0.22, 0.205],
             Deck::Upper,
@@ -103,8 +103,8 @@ pub fn build() -> TableDef {
         drop_targets.push(cid);
     }
 
-    // Buoy pop bumpers x2 (r 0.040)
-    let buoy_coords = [(0.62, 0.535), (0.72, 0.575)];
+    // Buoy pop bumpers x2 (r 0.040, spaced >= 3.7 * BALL_R apart)
+    let buoy_coords = [(0.60, 0.530), (0.74, 0.585)];
     let mut bumpers = Vec::new();
     for &(nx, ny) in &buoy_coords {
         let cid = ids.col();
@@ -155,14 +155,14 @@ pub fn build() -> TableDef {
         },
     ));
 
-    // Ferry Lift diverter in top lane (right-to-left)
+    // Ferry Lift diverter in top lane (aligned with continuous orbit arch!)
     let lift_sen = ids.sen();
     lower.sensors.push(Sensor::new(
         lift_sen,
         Deck::Lower,
         Shape::Circle {
-            c: n_to_world(0.20, 0.025),
-            r: 0.026,
+            c: n_to_world(0.20, 0.072),
+            r: 0.028,
         },
         SensorKind::Diverter {
             path: ferry_lift_id,
@@ -345,7 +345,7 @@ pub fn build() -> TableDef {
         kind: PropKind::FerryLiftCage,
         deck: Deck::Lower,
         nx: 0.20,
-        ny: 0.03,
+        ny: 0.072,
         z_off: 0.0,
         rot: 0.0,
         scale: 1.0,
@@ -388,21 +388,21 @@ pub fn build() -> TableDef {
         art: ArtSpec {
             seed: 0xA9C4_1974,
             palette: Palette {
-                primary: hex_rgb(0xC08A4E),
-                secondary: hex_rgb(0xF4E9D0),
-                accent: hex_rgb(0xC8342B),
+                primary: hex_rgb(0x3B1E10),
+                secondary: hex_rgb(0xFFF3D6),
+                accent: hex_rgb(0xE8382C),
                 glow: hex_rgb(0xFFE082),
-                stone_or_dark: hex_rgb(0x2E6F8E),
-                upper_tint: [0.85, 0.62, 0.25, 0.30],
-                rim_glow: hex_rgb(0xC9A227),
-                rail_metal: hex_rgb(0xE8C86A),
-                rail_rough: 0.22,
+                stone_or_dark: hex_rgb(0x112438),
+                upper_tint: [0.92, 0.72, 0.30, 0.13],
+                rim_glow: hex_rgb(0xE8C354),
+                rail_metal: hex_rgb(0xF0CA5A),
+                rail_rough: 0.16,
             },
             inserts,
             gi_color_dark: [1.0, 0.88, 0.68],
             gi_color_light: [1.0, 0.96, 0.88],
-            accent_hex: "#E2A83B",
-            card_colors: ["#C08A4E", "#2E6F8E", "#C8342B"],
+            accent_hex: "#E8C354",
+            card_colors: ["#3B1E10", "#112438", "#E8382C"],
         },
         lower,
         upper,

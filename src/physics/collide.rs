@@ -143,7 +143,15 @@ pub fn resolve_ball_collider(ball: &mut Ball, col: &Collider) -> Option<f32> {
         new_vn = new_vn.max(BUMPER_KICK_SPEED);
     }
 
-    let new_vt = vt * (1.0 - mu).max(0.0);
+    // Coulomb tangential friction proportional to normal impulse (prevents sandpaper drag on smooth curved rails!)
+    let vt_len = vt.len();
+    let new_vt = if vt_len > 1e-6 {
+        let delta_vn = (new_vn - vn).abs();
+        let max_fric = (mu * delta_vn).min(vt_len);
+        vt * ((vt_len - max_fric) / vt_len)
+    } else {
+        Vec2::ZERO
+    };
     ball.vel = col.surf_vel + n * new_vn + new_vt;
 
     Some(impact_speed)

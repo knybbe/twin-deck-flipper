@@ -85,8 +85,8 @@ pub fn build() -> TableDef {
         build_lower_shell(&mut ids, &[(0.165, 0.265)], SLING_KICK_SPEED);
     let (mut upper, udrain_id) = build_upper_shell(&mut ids, return_rail_id, None, None);
 
-    // Lower deck elements: Stove pop bumpers x3 (r 0.045)
-    let bumper_coords = [(0.50, 0.555), (0.64, 0.555), (0.57, 0.630)];
+    // Lower deck elements: Stove pop bumpers x3 (r 0.045, >= 3.4 * BALL_R gaps)
+    let bumper_coords = [(0.48, 0.555), (0.66, 0.555), (0.57, 0.640)];
     let mut bumpers = Vec::new();
     for &(nx, ny) in &bumper_coords {
         let cid = ids.col();
@@ -145,13 +145,13 @@ pub fn build() -> TableDef {
         },
     ));
 
-    // Upper deck: Birch-leaf rollover lanes x3 + divider posts
+    // Upper deck: Birch-leaf rollover lanes x3 + divider posts (3.1 * BALL_R clearance above top posts!)
     for &px in &[0.27, 0.39, 0.51, 0.63] {
         upper.colliders.push(seg(
             &mut ids,
             Deck::Upper,
-            (px, 0.075),
-            (px, 0.135),
+            (px, 0.092),
+            (px, 0.145),
             0.006,
             ColliderKind::Rubber,
         ));
@@ -159,7 +159,7 @@ pub fn build() -> TableDef {
             ids.col(),
             Deck::Upper,
             Shape::Circle {
-                c: n_to_world(px, 0.075),
+                c: n_to_world(px, 0.092),
                 r: 0.008,
             },
             ColliderKind::Rubber,
@@ -168,7 +168,7 @@ pub fn build() -> TableDef {
             ids.col(),
             Deck::Upper,
             Shape::Circle {
-                c: n_to_world(px, 0.135),
+                c: n_to_world(px, 0.145),
                 r: 0.008,
             },
             ColliderKind::Rubber,
@@ -181,7 +181,7 @@ pub fn build() -> TableDef {
             sid,
             Deck::Upper,
             Shape::Circle {
-                c: n_to_world(lx, 0.105),
+                c: n_to_world(lx, 0.118),
                 r: 0.018,
             },
             SensorKind::Rollover,
@@ -215,11 +215,11 @@ pub fn build() -> TableDef {
         .with_route(snow_chute_id),
     );
 
-    // Frost mini-slings
+    // Frost mini-slings lifted cleanly above upper inlanes (>= 4.5 * BALL_R clearance!)
     for mir in [false, true] {
         let mx = |x: f32| if mir { mirror_nx(x) } else { x };
-        let fa = n_to_world(mx(0.16), 0.30);
-        let fb = n_to_world(mx(0.22), 0.36);
+        let fa = n_to_world(mx(0.175), 0.240);
+        let fb = n_to_world(mx(0.235), 0.295);
         let e = (fb - fa).normalized();
         let n_c = e.perp_left();
         let to_c = (n_to_world(0.45, 0.25) - fa.lerp(fb, 0.5)).normalized();
@@ -240,17 +240,17 @@ pub fn build() -> TableDef {
     }
 
     // Extra deck bumper posts for lively action
-    let mut inserts = shared_inserts(hex_rgb(0x6FE7FF), hex_rgb(0xFF7A3D));
+    let mut inserts = shared_inserts(hex_rgb(0x5CF0FF), hex_rgb(0xFF5A1F));
     for (i, &lx) in [0.33, 0.45, 0.57].iter().enumerate() {
         inserts.push(InsertDef {
             id: INSERT_LEAF_1 + i as u8,
             deck: Deck::Upper,
             nx: lx,
-            ny: 0.105,
+            ny: 0.118,
             radius: 0.020,
             rot: 0.0,
             shape: InsertShape::Leaf,
-            color: hex_rgb(0x6FE7FF),
+            color: hex_rgb(0x5CF0FF),
         });
     }
     inserts.push(InsertDef {
@@ -365,7 +365,7 @@ pub fn build() -> TableDef {
             kind: PropKind::LeafRollover,
             deck: Deck::Upper,
             nx: lx,
-            ny: 0.105,
+            ny: 0.118,
             z_off: 0.0,
             rot: 0.0,
             scale: 1.0,
@@ -429,21 +429,21 @@ pub fn build() -> TableDef {
         art: ArtSpec {
             seed: 0x5A0A_F057,
             palette: Palette {
-                primary: hex_rgb(0x8B5A2B),
-                secondary: hex_rgb(0xC68B59),
-                accent: hex_rgb(0x6FE7FF),
-                glow: hex_rgb(0xFF7A3D),
-                stone_or_dark: hex_rgb(0x3A3634),
-                upper_tint: [0.44, 0.86, 0.98, 0.34],
-                rim_glow: hex_rgb(0x6FE7FF),
-                rail_metal: [0.92, 0.94, 0.97],
-                rail_rough: 0.14,
+                primary: hex_rgb(0x26160C),
+                secondary: hex_rgb(0x3C2415),
+                accent: hex_rgb(0x5CF0FF),
+                glow: hex_rgb(0xFF5A1F),
+                stone_or_dark: hex_rgb(0x181513),
+                upper_tint: [0.36, 0.90, 1.0, 0.14],
+                rim_glow: hex_rgb(0x5CF0FF),
+                rail_metal: [0.92, 0.96, 1.0],
+                rail_rough: 0.12,
             },
             inserts,
-            gi_color_dark: [0.75, 0.88, 1.0],
+            gi_color_dark: [0.68, 0.90, 1.0],
             gi_color_light: [1.0, 0.94, 0.86],
-            accent_hex: "#6FE7FF",
-            card_colors: ["#8B5A2B", "#6FE7FF", "#FF7A3D"],
+            accent_hex: "#5CF0FF",
+            card_colors: ["#26160C", "#5CF0FF", "#FF5A1F"],
         },
         lower,
         upper,

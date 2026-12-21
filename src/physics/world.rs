@@ -5,10 +5,11 @@ use crate::physics::{
     Hole, PathId, PhysCmd, PhysEvent, Sensor, SensorKind, Side, SpawnPoint, TransitPath, Vec2,
     BALL_BALL_RESTITUTION, BALL_R, DT, GRAVITY_LOWER, GRAVITY_UPPER, NUDGE_DV_X, NUDGE_DV_Y,
     PLUNGER_V_MIN, PLUNGER_V_RANGE, ROLLING_DRAG, SPINNER_BALL_KEEP, SUBSTEPS, TRANSIT_DECEL,
-    TRANSIT_MAX_SPEED, TRANSIT_MIN_SPEED, V_MAX,
+    TRANSIT_MAX_SPEED, TRANSIT_MIN_SPEED, V_MAX, WATCHDOG_KICK_SPEED, WATCHDOG_MIN_DISP,
+    WATCHDOG_TIMEOUT_SECS,
 };
 
-pub const PLUNGER_REST_N: (f32, f32) = (0.93, 0.925);
+pub const PLUNGER_REST_N: (f32, f32) = (0.938, 0.925);
 
 #[derive(Clone, Debug)]
 pub struct World {
@@ -21,6 +22,7 @@ pub struct World {
     pub gravity_upper: f32,
     pub sim_time: f32,
     pub next_ball_id: BallId,
+    pub watchdog_kicks: u32,
     grid_lower: Grid,
     grid_upper: Grid,
     query_buf: Vec<usize>,
@@ -45,6 +47,7 @@ impl World {
             gravity_upper: GRAVITY_UPPER,
             sim_time: 0.0,
             next_ball_id: 1,
+            watchdog_kicks: 0,
             grid_lower: Grid::new(),
             grid_upper: Grid::new(),
             query_buf: Vec::with_capacity(32),
@@ -136,6 +139,8 @@ impl World {
                         b.mode = BallMode::Free { deck: Deck::Lower };
                         b.vel = Vec2::new(0.0, -speed);
                         b.prev_pos = b.pos;
+                        b.watchdog_anchor = b.pos;
+                        b.watchdog_timer = 0.0;
                         events.push(PhysEvent::PlungerLaunch {
                             ball: b.id,
                             power: p,
@@ -192,6 +197,8 @@ impl World {
                                 b.pos = hl.c + vel.normalized_or(Vec2::new(0.0, 1.0)) * (hl.r + 0.008);
                                 b.prev_pos = b.pos;
                                 b.vel = vel;
+                                b.watchdog_anchor = b.pos;
+                                b.watchdog_timer = 0.0;
                                 ejected_pos = Some(hl.id);
                             }
                         }
@@ -350,6 +357,8 @@ impl World {
                         self.balls[bi].prev_pos = end_pos;
                         self.balls[bi].vel = exit_vel;
                         self.balls[bi].last_sensor = None;
+                        self.balls[bi].watchdog_anchor = end_pos;
+                        self.balls[bi].watchdog_timer = 0.0;
                         events.push(PhysEvent::DeckChange {
                             ball: self.balls[bi].id,
                             from,
@@ -389,7 +398,7 @@ impl World {
                     };
                     grid.query(b.pos, &mut self.query_buf);
                     // Avoid duplicate visits when a collider spans multiple cells
-                    let mut checked = [usize::MAX; 32];
+                    let mut checked = [usize::MAX; 64];
                     let mut checked_n = 0usize;
                     for &ci in &self.query_buf {
                         if checked[..checked_n].contains(&ci) {
@@ -433,6 +442,26 @@ impl World {
                     // Safety net: hard outer bounds clamp so numerical anomalies never escape cabinet
                     b.pos.x = b.pos.x.clamp(0.015, 0.985);
                     b.pos.y = b.pos.y.clamp(0.01, 2.02);
+
+                    // Automatic stuck-ball watchdog (never triggers on InPlunger / Transit / Captured)
+                    if b.pos.dist(b.watchdog_anchor) >= WATCHDOG_MIN_DISP {
+                        b.watchdog_anchor = b.pos;
+                        b.watchdog_timer = 0.0;
+                    } else {
+                        b.watchdog_timer += dt;
+                        if b.watchdog_timer >= WATCHDOG_TIMEOUT_SECS {
+                            let target = match deck {
+                                Deck::Lower => Vec2::new(0.45, 1.35),
+                                Deck::Upper => Vec2::new(0.45, 0.56),
+                            };
+                            let to_center = (target - b.pos).normalized_or(Vec2::new(-0.3, 1.0));
+                            let kick_dir = (to_center + Vec2::new(0.0, 0.35)).normalized();
+                            b.vel = kick_dir * WATCHDOG_KICK_SPEED;
+                            b.watchdog_anchor = b.pos;
+                            b.watchdog_timer = 0.0;
+                            self.watchdog_kicks += 1;
+                        }
+                    }
 
                     // Sensors
                     let mut entered_sensor = None;

@@ -1,6 +1,6 @@
 use crate::game::{Game, TiltLevel};
 use crate::physics::{Deck, SensorKind, World};
-use crate::render::camera::{table_rotation_mat, Camera};
+use crate::render::camera::{table_rotation_mat, table_to_world, Camera};
 use crate::render::lights::{LightRig, PointLight, MAX_POINT_LIGHTS};
 use crate::render::particles::ParticleGpu;
 use crate::render::theme::RenderTheme;
@@ -47,6 +47,7 @@ pub enum MaterialKind {
 pub enum StaticMeshId {
     LowerPlayfield,
     UpperPlayfield,
+    UpperFrame,
     CabinetBody,
     CabinetRails,
     CabinetGlass,
@@ -58,7 +59,12 @@ pub enum StaticMeshId {
     LowerFlipperR,
     UpperFlipperL,
     UpperFlipperR,
+    LowerFlipperRubberL,
+    LowerFlipperRubberR,
+    UpperFlipperRubberL,
+    UpperFlipperRubberR,
     BallSphere,
+    BallShadow,
     Spring,
     PlungerRod,
     KiuasStones,
@@ -173,7 +179,8 @@ pub fn build_frame_scene(
         lights: lights.lights,
     };
 
-    let mut draws = Vec::with_capacity(140);
+    let mut particles = particles;
+    let mut draws = Vec::with_capacity(160);
     let pal = &table.art.palette;
 
     // 1. Cabinet shell & mitered walls
@@ -308,25 +315,69 @@ pub fn build_frame_scene(
         });
     }
 
-    // 7. Translucent Elevated Upper Deck Plate (casts soft shadow onto Lower Deck!)
+    // 7. Crystal-clear Elevated Upper Deck Plate (no milky haze!) + bold neon/brass frame
     draws.push(DrawCmd {
         mesh: StaticMeshId::UpperPlayfield,
         pass: MaterialKind::Translucent,
         uniforms: make_obj(
             table_xf,
-            pal.upper_tint,
-            0.10,
-            0.05,
-            0.9,
-            [pal.rim_glow[0] * 0.06 * tilt_dim, pal.rim_glow[1] * 0.06 * tilt_dim, pal.rim_glow[2] * 0.06 * tilt_dim],
+            [pal.upper_tint[0], pal.upper_tint[1], pal.upper_tint[2], 1.0],
+            0.06,
+            0.04,
+            0.95,
+            [pal.rim_glow[0] * 0.03 * tilt_dim, pal.rim_glow[1] * 0.03 * tilt_dim, pal.rim_glow[2] * 0.03 * tilt_dim],
             2.0,
-            0.65,
+            0.72,
+            -5.0,
+        ),
+        cast_shadow: false,
+    });
+    let frame_is_neon = matches!(table.id, crate::tables::TableId::SaunaFrost | crate::tables::TableId::OrbitalFoundry);
+    let frame_em = if frame_is_neon {
+        [pal.rim_glow[0] * 1.35 * tilt_dim, pal.rim_glow[1] * 1.35 * tilt_dim, pal.rim_glow[2] * 1.35 * tilt_dim]
+    } else {
+        [pal.rim_glow[0] * 0.28 * tilt_dim, pal.rim_glow[1] * 0.28 * tilt_dim, pal.rim_glow[2] * 0.28 * tilt_dim]
+    };
+    draws.push(DrawCmd {
+        mesh: StaticMeshId::UpperFrame,
+        pass: MaterialKind::Opaque,
+        uniforms: make_obj(
+            table_xf,
+            [pal.rim_glow[0] * 0.92 + 0.08, pal.rim_glow[1] * 0.92 + 0.08, pal.rim_glow[2] * 0.92 + 0.08, 1.0],
+            if frame_is_neon { 0.14 } else { 0.16 },
+            if frame_is_neon { 0.20 } else { 0.96 },
+            0.90,
+            frame_em,
+            0.0,
+            0.0,
             -5.0,
         ),
         cast_shadow: true,
     });
 
-    // 8. Flippers (linked L/R across both decks!)
+    // 8. Bold high-contrast two-tone sculpted 3D Flippers (bright core + thick rubber band wrap!)
+    let (fl_core, fl_rubber, fl_rub_em) = match table.id {
+        crate::tables::TableId::SaunaFrost => (
+            [1.0, 0.96, 0.86, 1.0],
+            [0.94, 0.20, 0.08, 1.0],
+            [0.34, 0.06, 0.02],
+        ),
+        crate::tables::TableId::OrbitalFoundry => (
+            [0.96, 0.99, 1.0, 1.0],
+            [1.0, 0.72, 0.02, 1.0],
+            [0.38, 0.22, 0.0],
+        ),
+        crate::tables::TableId::ArchipelagoExpress => (
+            [1.0, 0.94, 0.78, 1.0],
+            [0.92, 0.14, 0.12, 1.0],
+            [0.28, 0.03, 0.02],
+        ),
+        crate::tables::TableId::CanyonVault => (
+            [1.0, 0.93, 0.68, 1.0],
+            [0.10, 0.08, 0.08, 1.0],
+            [0.16, 0.04, 0.02],
+        ),
+    };
     for (idx, fl) in world.flippers.iter().enumerate() {
         let ang_phys = interp.flipper_angle(fl.id, 1.0, fl.angle);
         // Physics frame +y is down; table frame +Y is up -> angle_table = -ang_phys
@@ -336,18 +387,33 @@ pub fn build_frame_scene(
         };
         let tpos = Vec3::from_array(phys_to_table3(fl.pivot, z_base));
         let xf = table_xf * Mat4::from_translation(tpos) * Mat4::from_rotation_z(-ang_phys);
-        let mesh_id = match (fl.deck, idx % 2) {
-            (Deck::Lower, 0) => StaticMeshId::LowerFlipperL,
-            (Deck::Lower, _) => StaticMeshId::LowerFlipperR,
-            (Deck::Upper, 0) => StaticMeshId::UpperFlipperL,
-            (Deck::Upper, _) => StaticMeshId::UpperFlipperR,
+        let (core_id, rub_id) = match (fl.deck, idx % 2) {
+            (Deck::Lower, 0) => (StaticMeshId::LowerFlipperL, StaticMeshId::LowerFlipperRubberL),
+            (Deck::Lower, _) => (StaticMeshId::LowerFlipperR, StaticMeshId::LowerFlipperRubberR),
+            (Deck::Upper, 0) => (StaticMeshId::UpperFlipperL, StaticMeshId::UpperFlipperRubberL),
+            (Deck::Upper, _) => (StaticMeshId::UpperFlipperR, StaticMeshId::UpperFlipperRubberR),
         };
-        let col = [0.95, 0.94, 0.92, 1.0];
-        let em = [pal.accent[0] * 0.12 * tilt_dim, pal.accent[1] * 0.12 * tilt_dim, pal.accent[2] * 0.12 * tilt_dim];
+        let core_em = [fl_core[0] * 0.18 * tilt_dim, fl_core[1] * 0.18 * tilt_dim, fl_core[2] * 0.18 * tilt_dim];
         draws.push(DrawCmd {
-            mesh: mesh_id,
+            mesh: core_id,
             pass: MaterialKind::Opaque,
-            uniforms: make_obj(xf, col, 0.22, 0.35, 0.65, em, 0.0, 0.0, -5.0),
+            uniforms: make_obj(xf, fl_core, 0.16, 0.18, 0.85, core_em, 0.0, 0.0, -5.0),
+            cast_shadow: true,
+        });
+        draws.push(DrawCmd {
+            mesh: rub_id,
+            pass: MaterialKind::Opaque,
+            uniforms: make_obj(
+                xf,
+                fl_rubber,
+                0.34,
+                0.08,
+                0.65,
+                [fl_rub_em[0] * tilt_dim, fl_rub_em[1] * tilt_dim, fl_rub_em[2] * tilt_dim],
+                0.0,
+                0.0,
+                -5.0,
+            ),
             cast_shadow: true,
         });
     }
@@ -715,15 +781,49 @@ pub fn build_frame_scene(
         }
     }
 
-    // 12. Gleaming mirror-chrome steel balls!
+    // 12. High-contrast mirror-chrome balls + soft contact shadows + glowing additive motion trails
     for bp in interp.balls_at(1.0) {
+        // Crisp dark soft contact shadow disc directly beneath the ball on its deck
+        let shadow_xf = table_xf * Mat4::from_translation(Vec3::new(bp.pos_table.x, bp.pos_table.y, bp.deck_z + 0.0022));
+        let mut sh_u = make_obj(shadow_xf, [0.0, 0.0, 0.0, 0.72], 1.0, 0.0, 0.0, [0.0; 3], 0.0, 0.0, -5.0);
+        sh_u.flags[3] = -1.0; // unlit soft contact shadow path in pbr.wgsl
+        draws.push(DrawCmd {
+            mesh: StaticMeshId::BallShadow,
+            pass: MaterialKind::Translucent,
+            uniforms: sh_u,
+            cast_shadow: false,
+        });
+
         let xf = table_xf * Mat4::from_translation(bp.pos_table) * Mat4::from_quat(bp.rot);
         draws.push(DrawCmd {
             mesh: StaticMeshId::BallSphere,
             pass: MaterialKind::Opaque,
-            uniforms: make_obj(xf, [0.97, 0.98, 1.0, 1.0], 0.055, 1.0, 0.4, [0.0; 3], 0.0, 0.0, -5.0),
+            uniforms: make_obj(xf, [0.99, 0.995, 1.0, 1.0], 0.032, 1.0, 1.0, [0.04, 0.045, 0.055], 0.0, 0.0, -5.0),
             cast_shadow: true,
         });
+
+        // Subtle glowing additive motion trail behind fast-moving balls
+        if bp.speed > 0.85 {
+            if let Some((_, hist)) = interp.trails.iter().find(|(id, _)| *id == bp.id) {
+                let spd_fac = ((bp.speed - 0.85) / 3.5).clamp(0.0, 1.0);
+                let n = hist.len();
+                for (ti, &tp) in hist.iter().take(n.saturating_sub(1)).enumerate() {
+                    let u = (ti + 1) as f32 / n.max(1) as f32;
+                    let wp = table_to_world(tp) + Vec3::new(shake_table[0], shake_table[1], 0.0);
+                    let size = crate::render::interp::VISUAL_BALL_R * (0.9 + 1.15 * u);
+                    let alpha = u * u * 0.34 * spd_fac;
+                    particles.push(ParticleGpu {
+                        pos_size: [wp.x, wp.y, wp.z, size],
+                        color_alpha: [
+                            pal.accent[0] * 0.55 + 0.45,
+                            pal.accent[1] * 0.55 + 0.45,
+                            pal.accent[2] * 0.55 + 0.45,
+                            alpha,
+                        ],
+                    });
+                }
+            }
+        }
     }
 
     // 13. Subtle cabinet top glass reflection

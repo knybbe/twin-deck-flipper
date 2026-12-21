@@ -329,7 +329,52 @@ pub fn upper_deck_plate(extra_pitch_deg: f32) -> MeshData {
     m
 }
 
-/// Outer cabinet hardwood/metal walls + base plinth + back wall + sightline cut.
+/// Bold glowing neon / brass beveled tubular frame hugging the Upper Deck plate perimeter.
+pub fn upper_deck_frame_mesh(extra_pitch_deg: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let x0 = 0.095f32;
+    let x1 = 0.805f32;
+    let ny_top = 0.045f32;
+    let ny_bot = 0.470f32;
+    let r = 0.060f32;
+    let cx_l = x0 + r;
+    let cx_r = x1 - r;
+    let cy_t = 2.0 * (1.0 - ny_top) - r;
+    let y_bot = 2.0 * (1.0 - ny_bot);
+    let z_at = |yt: f32| -> f32 {
+        let ny = 1.0 - yt * 0.5;
+        upper_z_for_table(extra_pitch_deg, ny) - UPPER_DECK_THICK * 0.45
+    };
+
+    let mut pts: Vec<Vec3> = Vec::with_capacity(24);
+    pts.push(Vec3::new(x0, y_bot, z_at(y_bot)));
+    pts.push(Vec3::new(x1, y_bot, z_at(y_bot)));
+    for i in 0..=8 {
+        let a = i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
+        let py = cy_t + r * a.sin();
+        pts.push(Vec3::new(cx_r + r * a.cos(), py, z_at(py)));
+    }
+    for i in 0..=8 {
+        let a = core::f32::consts::FRAC_PI_2 + i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
+        let py = cy_t + r * a.sin();
+        pts.push(Vec3::new(cx_l + r * a.cos(), py, z_at(py)));
+    }
+    pts.push(pts[0]); // close loop
+    m.append_tube(&pts, 0.0085, 8);
+    m
+}
+
+/// Soft dark contact shadow quad lying directly beneath a pinball ball on its deck.
+pub fn ball_shadow_quad(radius: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let r = radius;
+    let i0 = m.push_v(Vec3::new(-r, -r, 0.0), Vec3::Z, Vec3::X, [0.0, 1.0]);
+    let i1 = m.push_v(Vec3::new(r, -r, 0.0), Vec3::Z, Vec3::X, [1.0, 1.0]);
+    let i2 = m.push_v(Vec3::new(r, r, 0.0), Vec3::Z, Vec3::X, [1.0, 0.0]);
+    let i3 = m.push_v(Vec3::new(-r, r, 0.0), Vec3::Z, Vec3::X, [0.0, 0.0]);
+    m.push_quad(i0, i1, i2, i3);
+    m
+}
 pub fn cabinet_body_mesh() -> MeshData {
     let mut m = MeshData::new();
     let wall_t = 0.055;
@@ -480,6 +525,59 @@ pub fn flipper_mesh(len: f32, r_base: f32, r_tip: f32, height: f32) -> MeshData 
     // Raised chrome pivot cap
     let cap_prof = [(0.0, height + 0.008), (r_base * 0.62, height + 0.005), (r_base * 0.72, height)];
     m.append_lathe(&cap_prof, 14, 0.0);
+    m
+}
+
+/// Thick sculpted rubber band wrap hugging the entire perimeter of a flipper bat.
+pub fn flipper_rubber_mesh(len: f32, r_base: f32, r_tip: f32, height: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let mut ring: Vec<(f32, f32)> = Vec::new();
+    let arc_segs = 10;
+    let rb = r_base + 0.0042;
+    let rt = r_tip + 0.0038;
+    for i in 0..=arc_segs {
+        let a = -core::f32::consts::FRAC_PI_2 + i as f32 / arc_segs as f32 * core::f32::consts::PI;
+        ring.push((len + rt * a.cos(), rt * a.sin()));
+    }
+    for i in 0..=arc_segs {
+        let a = core::f32::consts::FRAC_PI_2 + i as f32 / arc_segs as f32 * core::f32::consts::PI;
+        ring.push((rb * a.cos(), rb * a.sin()));
+    }
+    let inner_rb = (r_base - 0.0018).max(0.002);
+    let inner_rt = (r_tip - 0.0018).max(0.002);
+    let mut inner: Vec<(f32, f32)> = Vec::new();
+    for i in 0..=arc_segs {
+        let a = -core::f32::consts::FRAC_PI_2 + i as f32 / arc_segs as f32 * core::f32::consts::PI;
+        inner.push((len + inner_rt * a.cos(), inner_rt * a.sin()));
+    }
+    for i in 0..=arc_segs {
+        let a = core::f32::consts::FRAC_PI_2 + i as f32 / arc_segs as f32 * core::f32::consts::PI;
+        inner.push((inner_rb * a.cos(), inner_rb * a.sin()));
+    }
+    let z0 = 0.002;
+    let z1 = height + 0.002;
+    let n = ring.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let p0 = ring[i];
+        let p1 = ring[j];
+        let q0 = inner[i];
+        let q1 = inner[j];
+        let ed = Vec2::new(p1.0 - p0.0, p1.1 - p0.1).normalize_or_zero();
+        let on = Vec3::new(ed.y, -ed.x, 0.0);
+        // Outer rubber wall
+        let a = m.push_v(Vec3::new(p0.0, p0.1, z1), on, Vec3::new(ed.x, ed.y, 0.0), [0.0, 0.0]);
+        let b = m.push_v(Vec3::new(p1.0, p1.1, z1), on, Vec3::new(ed.x, ed.y, 0.0), [1.0, 0.0]);
+        let c = m.push_v(Vec3::new(p1.0, p1.1, z0), on, Vec3::new(ed.x, ed.y, 0.0), [1.0, 1.0]);
+        let d = m.push_v(Vec3::new(p0.0, p0.1, z0), on, Vec3::new(ed.x, ed.y, 0.0), [0.0, 1.0]);
+        m.push_quad(a, d, c, b);
+        // Bold top rubber lip rim (visible straight down from phone camera!)
+        let ta = m.push_v(Vec3::new(q0.0, q0.1, z1), Vec3::Z, Vec3::X, [0.0, 0.0]);
+        let tb = m.push_v(Vec3::new(q1.0, q1.1, z1), Vec3::Z, Vec3::X, [1.0, 0.0]);
+        let tc = m.push_v(Vec3::new(p1.0, p1.1, z1), Vec3::Z, Vec3::X, [1.0, 1.0]);
+        let td = m.push_v(Vec3::new(p0.0, p0.1, z1), Vec3::Z, Vec3::X, [0.0, 1.0]);
+        m.push_quad(ta, tb, tc, td);
+    }
     m
 }
 
@@ -1051,7 +1149,17 @@ pub fn build_deck_walls_mesh(colliders: &[crate::physics::Collider], z_fn: impl 
                     let z = z_fn(c.y * 0.5);
                     m.append_transformed(&pm, Mat4::from_translation(Vec3::new(c.x, 2.0 - c.y, z)));
                 }
-                _ => {}
+                crate::physics::Shape::Arc { c, r, a0, a1, thick } => {
+                    let segs = 20usize;
+                    let h = if col.kind == crate::physics::ColliderKind::Rubber { 0.032 } else { 0.048 };
+                    let mut prev = Vec3::new(c.x + r * a0.cos(), 2.0 - (c.y + r * a0.sin()), z_fn((c.y + r * a0.sin()) * 0.5));
+                    for i in 1..=segs {
+                        let a = a0 + (a1 - a0) * (i as f32 / segs as f32);
+                        let cur = Vec3::new(c.x + r * a.cos(), 2.0 - (c.y + r * a.sin()), z_fn((c.y + r * a.sin()) * 0.5));
+                        append_wall_seg(&mut m, prev, cur, thick.max(0.0055), h);
+                        prev = cur;
+                    }
+                }
             },
             _ => {}
         }
@@ -1062,9 +1170,9 @@ pub fn build_deck_walls_mesh(colliders: &[crate::physics::Collider], z_fn: impl 
 /// Build slingshot triangular covers mesh for a deck.
 pub fn build_slingshots_mesh() -> MeshData {
     let mut m = MeshData::new();
-    // Left and right lower slingshot triangles
-    let l = [Vec2::new(0.20, 2.0 - 1.48), Vec2::new(0.20, 2.0 - 1.66), Vec2::new(0.27, 2.0 - 1.736)];
-    let r = [Vec2::new(0.70, 2.0 - 1.48), Vec2::new(0.70, 2.0 - 1.66), Vec2::new(0.63, 2.0 - 1.736)];
+    // Left and right lower slingshot triangles matching shell.rs (0.20,0.72)-(0.20,0.805)-(0.27,0.840)
+    let l = [Vec2::new(0.20, 2.0 - 1.44), Vec2::new(0.20, 2.0 - 1.61), Vec2::new(0.27, 2.0 - 1.68)];
+    let r = [Vec2::new(0.70, 2.0 - 1.44), Vec2::new(0.70, 2.0 - 1.61), Vec2::new(0.63, 2.0 - 1.68)];
     m.append_transformed(&slingshot_mesh(l[0], l[1], l[2], 0.004, 0.042), Mat4::IDENTITY);
     m.append_transformed(&slingshot_mesh(r[0], r[1], r[2], 0.004, 0.042), Mat4::IDENTITY);
     m

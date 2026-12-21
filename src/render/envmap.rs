@@ -41,20 +41,20 @@ fn eval_env(dir: Vec3, table: TableId, is_dark: bool) -> Vec3 {
 
     let mut col = if is_dark {
         if z >= 0.0 {
-            // Moody arcade ceiling gradient
-            Vec3::new(0.035, 0.045, 0.085).lerp(Vec3::new(0.09, 0.11, 0.17), z.powf(0.6))
+            // Deep dark studio ceiling so chrome balls pop with razor-sharp white-hot highlights
+            Vec3::new(0.012, 0.016, 0.032).lerp(Vec3::new(0.038, 0.048, 0.082), z.powf(0.75))
         } else {
-            // Reflected playfield bounce from below
-            warm_bounce * (0.28 + 0.35 * (-z))
+            // Deep dark lower hemisphere reflection for unmistakable liquid-chrome ball contrast
+            warm_bounce * (0.05 + 0.10 * (-z))
         }
     } else if z >= 0.0 {
-        // Bright daylight gallery room
-        Vec3::new(0.62, 0.68, 0.78).lerp(Vec3::new(1.15, 1.22, 1.32), z.powf(0.55))
+        // High-contrast gallery room ceiling
+        Vec3::new(0.28, 0.34, 0.44).lerp(Vec3::new(0.78, 0.86, 0.98), z.powf(0.65))
     } else {
-        warm_bounce * 0.45 + Vec3::splat(0.18)
+        warm_bounce * 0.12 + Vec3::splat(0.04)
     };
 
-    // High-contrast overhead pinball studio softboxes (create gleaming streaks on chrome balls & rails!)
+    // Ultra-crisp overhead studio softboxes (white-hot highlights + dark gaps = gleaming bearing steel!)
     let softbox = |cx: f32, cy: f32, sx: f32, sy: f32, intensity: f32, tint: Vec3| -> Vec3 {
         if z <= 0.12 {
             return Vec3::ZERO;
@@ -63,27 +63,27 @@ fn eval_env(dir: Vec3, table: TableId, is_dark: bool) -> Vec3 {
         let py = y / z;
         let dx = ((px - cx) / sx).abs();
         let dy = ((py - cy) / sy).abs();
-        let box_mask = (1.0 - smoothstep(0.68, 1.0, dx)) * (1.0 - smoothstep(0.68, 1.0, dy));
+        let box_mask = (1.0 - smoothstep(0.72, 1.0, dx)) * (1.0 - smoothstep(0.72, 1.0, dy));
         tint * (intensity * box_mask)
     };
 
-    let boost = if is_dark { 0.55 } else { 0.45 };
-    // Two long parallel ceiling strip lights above the cabinet (crisp highlights without blowing out siderails!)
-    col += softbox(-0.55, 0.15, 0.16, 1.25, 8.0 * boost, Vec3::new(1.0, 0.96, 0.90));
-    col += softbox(0.55, 0.15, 0.16, 1.25, 7.2 * boost, Vec3::new(0.90, 0.96, 1.0));
-    // Crisp central key softbox for vivid pinball ball specular dot
-    col += softbox(-0.18, -0.32, 0.24, 0.24, 10.5 * boost, Vec3::new(1.0, 0.98, 0.92));
-    // Accent neon rim tubes on the sides
-    col += softbox(-1.35, 0.3, 0.18, 1.6, 4.2, accent);
-    col += softbox(1.35, 0.3, 0.18, 1.6, 3.8, accent);
-    // Warm backglass glow reflected near +Y horizon
-    let back_glow = ((y - 0.55).max(0.0) * (1.0 - (z - 0.25).abs().min(1.0))).powf(2.0);
-    col += accent * (back_glow * if is_dark { 3.2 } else { 1.2 });
+    let boost = if is_dark { 0.88 } else { 0.72 };
+    // Sharp twin ceiling strip lights for unmistakable curved chrome streaks on balls & rails
+    col += softbox(-0.52, 0.12, 0.13, 1.30, 12.5 * boost, Vec3::new(1.0, 0.98, 0.95));
+    col += softbox(0.52, 0.12, 0.13, 1.30, 11.5 * boost, Vec3::new(0.94, 0.98, 1.0));
+    // White-hot central key softbox dot for bright pinpoint pop on steel ball
+    col += softbox(-0.14, -0.28, 0.22, 0.22, 15.0 * boost, Vec3::new(1.0, 0.99, 0.96));
+    // Vivid neon rim tubes along cabinet sides
+    col += softbox(-1.30, 0.28, 0.16, 1.6, 5.8, accent);
+    col += softbox(1.30, 0.28, 0.16, 1.6, 5.2, accent);
+    // Focused backglass rim reflection near +Y horizon
+    let back_glow = ((y - 0.55).max(0.0) * (1.0 - (z - 0.25).abs().min(1.0))).powf(2.2);
+    col += accent * (back_glow * if is_dark { 4.2 } else { 1.8 });
 
     // Subtle side wall light windows in light mode
     if !is_dark && x.abs() > 0.65 && z > -0.1 && z < 0.45 {
         let win = (1.0 - smoothstep(0.45, 0.95, y.abs())).max(0.0);
-        col += Vec3::new(2.2, 2.3, 2.5) * win;
+        col += Vec3::new(2.8, 2.9, 3.1) * win;
     }
 
     col.max(Vec3::ZERO)
