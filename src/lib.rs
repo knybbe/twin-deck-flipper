@@ -160,12 +160,11 @@ mod wasm_entry {
 
     #[wasm_bindgen]
     pub fn tdf_nudge(side: u8) {
-        with_engine(|e| {
-            if side == 0 {
-                e.app.input_nudge_left = true;
-            } else {
-                e.app.input_nudge_right = true;
-            }
+        with_engine(|e| match side {
+            0 => e.app.input_nudge_left = true,
+            1 => e.app.input_nudge_right = true,
+            2 => e.app.input_nudge_up = true,
+            _ => {}
         });
     }
 

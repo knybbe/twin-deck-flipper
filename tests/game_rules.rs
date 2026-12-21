@@ -52,6 +52,33 @@ fn nudge_cooldown_and_tilt_progression() {
 }
 
 #[test]
+fn upward_nudge_emits_cmd_and_applies_impulse() {
+    let table = build_table(TableId::SaunaFrost);
+    let mut world = table.build_world();
+    let mut game = Game::new(TableId::SaunaFrost, 99);
+    game.start_game(1, &table, &mut world);
+    game.phase = GamePhase::Live;
+    world.balls.clear();
+    world.spawn_ball(SpawnPoint::Pos {
+        deck: twin_deck_flipper::physics::Deck::Lower,
+        pos: twin_deck_flipper::physics::n_to_world(0.45, 0.70),
+        vel: twin_deck_flipper::physics::Vec2::ZERO,
+    });
+
+    let nudge_up = InputFrame { nudge_up: true, ..Default::default() };
+    let cmds = game.pre_tick(&nudge_up, &table, &world);
+    assert_eq!(game.tilt.level(), TiltLevel::Warning);
+    assert!(cmds.iter().any(|c| matches!(c, PhysCmd::NudgeUp)));
+
+    let mut events = Vec::new();
+    for cmd in cmds {
+        world.apply_cmd(cmd, &mut events);
+    }
+    assert!(world.balls[0].vel.y < -0.4);
+    assert_eq!(world.balls[0].vel.x, 0.0);
+}
+
+#[test]
 fn multiball_spawn_and_app_loop() {
     let mut app = App::new(TableId::CanyonVault, 42, true);
     app.debug_spawn_multiball(4);

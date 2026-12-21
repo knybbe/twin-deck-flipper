@@ -295,20 +295,27 @@ impl Game {
         // Nudge / tilt
         self.tilt.tick(dt);
         let in_plunger = world.balls.iter().any(|b| matches!(b.mode, BallMode::InPlunger));
-        let nudge_side = if input.nudge_left {
-            Some(Side::Left)
+        enum NudgeDir { Left, Right, Up }
+        let nudge_dir = if input.nudge_left {
+            Some(NudgeDir::Left)
         } else if input.nudge_right {
-            Some(Side::Right)
+            Some(NudgeDir::Right)
+        } else if input.nudge_up {
+            Some(NudgeDir::Up)
         } else {
             None
         };
-        if let Some(side) = nudge_side {
+        if let Some(dir) = nudge_dir {
             if let Some(lvl) = self.tilt.try_nudge(in_plunger) {
-                cmds.push(PhysCmd::Nudge(side));
+                match dir {
+                    NudgeDir::Left => cmds.push(PhysCmd::Nudge(Side::Left)),
+                    NudgeDir::Right => cmds.push(PhysCmd::Nudge(Side::Right)),
+                    NudgeDir::Up => cmds.push(PhysCmd::NudgeUp),
+                }
                 self.sfx_queue.push(SfxEvent::center(SfxKind::NudgeThump));
                 self.next_fx_id += 1;
-                match side {
-                    Side::Left => {
+                match dir {
+                    NudgeDir::Left => {
                         self.nudge_edge_flash.0 = 1.0;
                         self.fx_queue.push(FxEvent {
                             kind: FxKind::NudgeLeft,
@@ -320,12 +327,25 @@ impl Game {
                             id: self.next_fx_id,
                         });
                     }
-                    Side::Right => {
+                    NudgeDir::Right => {
                         self.nudge_edge_flash.1 = 1.0;
                         self.fx_queue.push(FxEvent {
                             kind: FxKind::NudgeRight,
                             nx: 0.95,
                             ny: 0.5,
+                            deck: Deck::Lower,
+                            color: [1.0, 0.72, 0.25],
+                            intensity: 1.0,
+                            id: self.next_fx_id,
+                        });
+                    }
+                    NudgeDir::Up => {
+                        self.nudge_edge_flash.0 = 0.7;
+                        self.nudge_edge_flash.1 = 0.7;
+                        self.fx_queue.push(FxEvent {
+                            kind: FxKind::NudgeUp,
+                            nx: 0.5,
+                            ny: 0.9,
                             deck: Deck::Lower,
                             color: [1.0, 0.72, 0.25],
                             intensity: 1.0,

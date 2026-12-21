@@ -4,7 +4,7 @@ use crate::physics::{
     n_to_world, Ball, BallId, BallMode, Collider, ColliderId, ColliderKind, Deck, Flipper,
     Hole, PathId, PhysCmd, PhysEvent, Sensor, SensorKind, Side, SpawnPoint, TransitPath, Vec2,
     BALL_BALL_RESTITUTION, BALL_R, DT, GRAVITY_LOWER, GRAVITY_UPPER, NUDGE_DV_X, NUDGE_DV_Y,
-    PLUNGER_V_MIN, PLUNGER_V_RANGE, ROLLING_DRAG, SPINNER_BALL_KEEP, SUBSTEPS, TRANSIT_DECEL,
+    NUDGE_UP_DV_Y, PLUNGER_V_MIN, PLUNGER_V_RANGE, ROLLING_DRAG, SPINNER_BALL_KEEP, SUBSTEPS, TRANSIT_DECEL,
     TRANSIT_MAX_SPEED, TRANSIT_MIN_SPEED, V_MAX, WATCHDOG_KICK_SPEED, WATCHDOG_MIN_DISP,
     WATCHDOG_TIMEOUT_SECS,
 };
@@ -127,6 +127,14 @@ impl World {
                 for b in &mut self.balls {
                     if matches!(b.mode, BallMode::Free { .. }) {
                         b.vel += Vec2::new(sx, NUDGE_DV_Y);
+                        b.vel = b.vel.clamp_len(V_MAX);
+                    }
+                }
+            }
+            PhysCmd::NudgeUp => {
+                for b in &mut self.balls {
+                    if matches!(b.mode, BallMode::Free { .. }) {
+                        b.vel += Vec2::new(0.0, NUDGE_UP_DV_Y);
                         b.vel = b.vel.clamp_len(V_MAX);
                     }
                 }

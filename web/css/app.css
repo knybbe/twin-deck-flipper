@@ -717,3 +717,138 @@ dialog h2 {
     inset-block-start: calc(5.3rem + var(--safe-t));
   }
 }
+
+/* Twin-Deck Flipper options mounted inside Newborg Game Labs settings modal */
+.tdf-slot-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.tdf-slot-actions .ngl-btn {
+  padding: 0 10px;
+  font-size: 13px;
+}
+.tdf-slot-tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.tdf-slot-tbtn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--ngl-border);
+  background: var(--ngl-bg);
+  color: var(--ngl-text);
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tdf-slot-tbtn:hover {
+  background: var(--ngl-surface-hover);
+  border-color: var(--ngl-border-strong);
+}
+.tdf-slot-tbtn.is-active {
+  border-color: var(--ngl-accent);
+  background: var(--ngl-accent-soft);
+}
+.tdf-slot-tbtn:focus-visible {
+  outline: 2px solid var(--ngl-focus);
+  outline-offset: 2px;
+}
+.tdf-slot-swatch {
+  display: block;
+  inline-size: 100%;
+  block-size: 5px;
+  border-radius: 999px;
+}
+.tdf-slot-tname {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.tdf-slot-tsub {
+  font-size: 11px;
+  color: var(--ngl-text-muted);
+  line-height: 1.2;
+}
+.tdf-slot-players {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--ngl-border);
+  background: var(--ngl-bg);
+}
+.tdf-slot-pbtn {
+  min-width: 44px;
+  min-height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ngl-text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tdf-slot-pbtn.is-active {
+  background: var(--ngl-accent);
+  color: var(--ngl-accent-ink);
+}
+.tdf-slot-pbtn:focus-visible {
+  outline: 2px solid var(--ngl-focus);
+  outline-offset: 2px;
+}
+.tdf-slot-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tdf-slot-rule {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.tdf-slot-rule-k {
+  font-weight: 600;
+  color: var(--ngl-text);
+}
+.tdf-slot-rule-v {
+  color: var(--ngl-text-muted);
+  font-family: var(--ngl-mono);
+  font-size: 11px;
+}
+.tdf-slot-hs {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tdf-slot-hs li {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+.tdf-slot-about {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ngl-text-muted);
+  text-align: center;
+}
+@media (max-width: 420px) {
+  .tdf-slot-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tdf-slot-actions #menu-resume {
+    grid-column: span 2;
+  }
+}

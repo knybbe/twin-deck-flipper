@@ -33,6 +33,7 @@ pub struct App {
     pub input_latched_right: bool,
     pub input_nudge_left: bool,
     pub input_nudge_right: bool,
+    pub input_nudge_up: bool,
     pub input_plunger_released: bool,
     pub input_launch_power: f32,
     pub input_left_held: bool,
@@ -78,6 +79,7 @@ impl App {
             input_latched_right: false,
             input_nudge_left: false,
             input_nudge_right: false,
+            input_nudge_up: false,
             input_plunger_released: false,
             input_launch_power: 0.0,
             input_left_held: false,
@@ -204,6 +206,7 @@ impl App {
                 right_just_pressed: self.input_latched_right,
                 nudge_left: self.input_nudge_left,
                 nudge_right: self.input_nudge_right,
+                nudge_up: self.input_nudge_up,
                 plunger_held: self.input_plunger_held,
                 plunger_drag: self.input_plunger_drag,
                 plunger_released: self.input_plunger_released,
@@ -213,6 +216,7 @@ impl App {
             self.input_latched_right = false;
             self.input_nudge_left = false;
             self.input_nudge_right = false;
+            self.input_nudge_up = false;
             self.input_plunger_released = false;
             self.input_launch_power = 0.0;
 
@@ -243,6 +247,7 @@ impl App {
                 match fx.kind {
                     crate::game::FxKind::NudgeLeft => self.shake_vel[0] += 0.26,
                     crate::game::FxKind::NudgeRight => self.shake_vel[0] -= 0.26,
+                    crate::game::FxKind::NudgeUp => self.shake_vel[1] -= 0.26,
                     _ => self.particles.spawn_fx(&fx, &self.table),
                 }
             }

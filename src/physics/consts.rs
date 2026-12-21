@@ -36,6 +36,7 @@ pub const WATCHDOG_KICK_SPEED: f32 = 1.85;
 
 pub const NUDGE_DV_X: f32 = 0.55;
 pub const NUDGE_DV_Y: f32 = -0.15;
+pub const NUDGE_UP_DV_Y: f32 = -0.52;
 
 pub const HOLE_DEFAULT_V_CAP: f32 = 2.5;
 pub const MIN_WALL_THICK: f32 = 0.004;

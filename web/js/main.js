@@ -58,16 +58,19 @@ async function boot() {
       throw err;
     }
   }
-  document.getElementById('backend-pill').textContent = backend.toUpperCase();
-
   const audio = new PinballAudio();
   const hud = new HudView();
+  let controls = null;
   const menus = initMenus({
     wasm,
     audio,
     getCurrentSlug: () => currentSlug,
     setCurrentSlug: (s) => { currentSlug = s; },
+    getBackend: () => backend,
     onRestart: (p) => wasm.tdf_start_game(p),
+    onBeforePause: () => {
+      if (controls) controls.releaseAllHeld();
+    },
   });
   hud.onInitialsOpen = menus.openInitials;
 
@@ -79,9 +82,10 @@ async function boot() {
     wasm.tdf_set_system_dark(systemDark);
   });
 
-  bindControls({
+  controls = bindControls({
     wasm,
     audio,
+    settings: menus.settings,
     onPauseToggle: menus.toggleMenu,
     onMuteToggle: menus.toggleMute,
   });

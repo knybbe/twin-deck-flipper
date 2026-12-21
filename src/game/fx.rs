@@ -11,6 +11,7 @@ pub enum FxKind {
     JackpotBurst,
     NudgeLeft,
     NudgeRight,
+    NudgeUp,
     TiltDim,
     BannerFlash,
 }

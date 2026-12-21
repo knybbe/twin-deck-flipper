@@ -5,14 +5,31 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const pwPkg = "/workspace/saaristo/tests/e2e/package.json";
-const { chromium } = createRequire(pwPkg)("playwright");
+function loadPlaywright() {
+  const candidates = [
+    process.env.PW_PACKAGE,
+    "/workspace/saaristo/tests/e2e/package.json",
+    "/Users/kny/pettu-lighthouse-011/tests/e2e/package.json",
+    path.resolve(__dirname, "../package.json"),
+  ].filter(Boolean);
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) {
+      try {
+        return createRequire(cand)("playwright");
+      } catch (_) {}
+    }
+  }
+  return createRequire(import.meta.url)("playwright");
+}
+const { chromium } = loadPlaywright();
 
 const SITE_DIR = process.env.SITE_DIR || path.resolve(__dirname, "../site");
 const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-020");
+const SETTINGS_SHOTS_DIR = path.resolve(__dirname, "screenshots");
 const LIVE_URL = process.env.LIVE_URL || "";
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.mkdirSync(SETTINGS_SHOTS_DIR, { recursive: true });
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -74,6 +91,8 @@ const browser = await chromium.launch({
 let totalErrors = 0;
 const playtestReport = [];
 const gateReport = [];
+const settingsReport = {};
+const settingsShotReport = [];
 
 async function openAndWaitReady(vp, colorScheme) {
   const ctx = await browser.newContext({
@@ -223,14 +242,173 @@ try {
     totalErrors += errors.length;
     await ctx.close();
   }
+
+  // 3. Keyboard controls, Settings modal pause, rebind persistence & Reset Defaults
+  {
+    const vp = VIEWPORTS[4]; // desktop 1440x900
+    const { ctx, page, errors } = await openAndWaitReady(vp, "dark");
+    await page.evaluate(() => {
+      window.__tdf.setTable("sauna-frost");
+      window.__tdf.startGame(1);
+    });
+    await page.waitForTimeout(250);
+
+    // Hold Space to charge plunger and release to launch
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(750);
+    await page.keyboard.up("Space");
+
+    // Flip with ShiftLeft & ShiftRight and verify pressed state on flipper buttons
+    await page.keyboard.down("ShiftLeft");
+    await page.waitForTimeout(90);
+    const shiftLeftPressed = await page.locator("#btn-flip-l").evaluate((el) => el.classList.contains("pressed"));
+    await page.keyboard.up("ShiftLeft");
+
+    await page.keyboard.down("ShiftRight");
+    await page.waitForTimeout(90);
+    const shiftRightPressed = await page.locator("#btn-flip-r").evaluate((el) => el.classList.contains("pressed"));
+    await page.keyboard.up("ShiftRight");
+
+    // Alternate flippers while ball bounces around and scores
+    let maxScore = 0;
+    let launchedFromPlunger = false;
+    for (let step = 0; step < 12; step++) {
+      await page.waitForTimeout(260);
+      const code = step % 2 === 0 ? "ShiftLeft" : "ShiftRight";
+      await page.keyboard.down(code);
+      await page.waitForTimeout(90);
+      await page.keyboard.up(code);
+      const st = await page.evaluate(() => window.__tdf.getState());
+      maxScore = Math.max(maxScore, st.score || 0);
+      if (st.balls && st.balls.some((b) => b.deck !== "plunger")) {
+        launchedFromPlunger = true;
+      }
+    }
+
+    // Mute toggle via Digit0
+    const muteBefore = await page.locator("#mute-icon").textContent();
+    await page.keyboard.press("Digit0");
+    await page.waitForTimeout(60);
+    const muteAfter = await page.locator("#mute-icon").textContent();
+    await page.keyboard.press("Digit0");
+
+    // Escape opens Settings modal and pauses physics
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    const modalOpen = await page.locator("dialog.ngl-settings-dialog[open]").count() > 0;
+    const pausedState = await page.evaluate(() => window.__tdf.getState());
+    const ballPosBefore = JSON.stringify(pausedState.balls || []);
+    await page.waitForTimeout(350);
+    const pausedStateLater = await page.evaluate(() => window.__tdf.getState());
+    const ballPosAfter = JSON.stringify(pausedStateLater.balls || []);
+    const physicsPaused = Boolean(pausedState.paused && pausedStateLater.paused && ballPosBefore === ballPosAfter);
+
+    // Switch to Controls tab and rebind Nudge Left Primary from A -> Q
+    await page.getByRole("tab", { name: "Controls" }).click();
+    await page.waitForTimeout(100);
+    const nudgeLeftRow = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
+    const primaryKeycap = nudgeLeftRow.locator(".ngl-keycap").first();
+    const defaultLabel = (await primaryKeycap.locator(".ngl-keycap-value").textContent())?.trim();
+    await primaryKeycap.click();
+    await page.waitForTimeout(80);
+    await page.keyboard.press("KeyQ");
+    await page.waitForTimeout(100);
+    const reboundLabel = (await primaryKeycap.locator(".ngl-keycap-value").textContent())?.trim();
+
+    // Reload and verify rebind persisted
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.waitForFunction(() => Boolean(window.__tdf), { timeout: 25000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    await page.getByRole("tab", { name: "Controls" }).click();
+    await page.waitForTimeout(100);
+    const nudgeLeftRowReload = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
+    const persistedLabel = (await nudgeLeftRowReload.locator(".ngl-keycap").first().locator(".ngl-keycap-value").textContent())?.trim();
+
+    // Click Reset Defaults and verify default is restored
+    await page.getByRole("button", { name: "Reset Defaults" }).click();
+    await page.waitForTimeout(100);
+    const resetLabel = (await nudgeLeftRowReload.locator(".ngl-keycap").first().locator(".ngl-keycap-value").textContent())?.trim();
+
+    // Close with Escape
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    const closedAfterEsc = await page.locator("dialog.ngl-settings-dialog[open]").count() === 0;
+    const resumedState = await page.evaluate(() => window.__tdf.getState());
+
+    Object.assign(settingsReport, {
+      launchedFromPlunger,
+      maxScore,
+      shiftLeftPressed,
+      shiftRightPressed,
+      muteSynced: muteBefore !== muteAfter,
+      modalOpen,
+      physicsPaused,
+      defaultLabel,
+      reboundLabel,
+      persistedLabel,
+      resetLabel,
+      closedAfterEsc,
+      resumed: !resumedState.paused,
+      errors: errors.length,
+    });
+    totalErrors += errors.length;
+    if (errors.length) console.error("settings/keyboard errors:", errors);
+    await ctx.close();
+  }
+
+  // 4. Settings modal (Controls tab) screenshots in tests/screenshots/
+  const settingsShots = [
+    { file: "settings-phone-light.png", vp: VIEWPORTS[1], scheme: "light" },
+    { file: "settings-phone-dark.png", vp: VIEWPORTS[1], scheme: "dark" },
+    { file: "settings-desktop-light.png", vp: VIEWPORTS[4], scheme: "light" },
+    { file: "settings-desktop-dark.png", vp: VIEWPORTS[4], scheme: "dark" },
+  ];
+  for (const s of settingsShots) {
+    const { ctx, page, errors } = await openAndWaitReady(s.vp, s.scheme);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    await page.getByRole("tab", { name: "Controls" }).click();
+    await page.waitForTimeout(200);
+    const info = await page.evaluate(() => {
+      const dlg = document.querySelector("dialog.ngl-settings-dialog");
+      const body = dlg?.querySelector(".ngl-settings-body");
+      return {
+        hasPct: document.body.innerText.includes("%"),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        dialogOverflowX: dlg ? dlg.scrollWidth > dlg.clientWidth + 1 : true,
+        bodyOverflowX: body ? body.scrollWidth > body.clientWidth + 1 : true,
+      };
+    });
+    await page.screenshot({ path: path.join(SETTINGS_SHOTS_DIR, s.file) });
+    settingsShotReport.push({ file: s.file, ...info, errors: errors.length });
+    totalErrors += errors.length;
+    if (errors.length) console.error(s.file, "errors:", errors);
+    await ctx.close();
+  }
 } finally {
   await browser.close();
   if (server) server.close();
 }
 
-console.log(JSON.stringify({ totalErrors, playtestReport, gateReport }, null, 2));
+console.log(JSON.stringify({ totalErrors, playtestReport, gateReport, settingsReport, settingsShotReport }, null, 2));
 const failedScore = playtestReport.some((r) => r.maxScore <= 0 || r.hasPct);
 const failedGate = gateReport.some((r) => r.hasPct || r.overflowX);
-if (totalErrors > 0 || failedScore || failedGate) {
+const failedSettings =
+  !settingsReport.launchedFromPlunger ||
+  settingsReport.maxScore <= 0 ||
+  !settingsReport.shiftLeftPressed ||
+  !settingsReport.shiftRightPressed ||
+  !settingsReport.muteSynced ||
+  !settingsReport.modalOpen ||
+  !settingsReport.physicsPaused ||
+  settingsReport.defaultLabel !== "A" ||
+  settingsReport.reboundLabel !== "Q" ||
+  settingsReport.persistedLabel !== "Q" ||
+  settingsReport.resetLabel !== "A" ||
+  !settingsReport.closedAfterEsc ||
+  !settingsReport.resumed ||
+  settingsShotReport.some((r) => r.hasPct || r.overflowX || r.dialogOverflowX || r.bodyOverflowX);
+if (totalErrors > 0 || failedScore || failedGate || failedSettings) {
   process.exit(1);
 }

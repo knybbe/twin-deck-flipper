@@ -11,6 +11,7 @@ pub enum PhysCmd {
     FlipperTarget { side: Side, up: bool },
     LockFlippers(bool),
     Nudge(Side),
+    NudgeUp,
     PlungerRelease(f32),
     SetGate { sensor: SensorId, open: bool },
     SetTarget { collider: ColliderId, up: bool },
