@@ -1,15 +1,27 @@
-use crate::physics::collide::{resolve_ball_collider, resolve_ball_flipper};
+use crate::physics::collide::{
+    resolve_ball_collider_pass, resolve_ball_flipper_pass, segments_properly_cross,
+};
 use crate::physics::grid::Grid;
 use crate::physics::{
-    n_to_world, Ball, BallId, BallMode, Collider, ColliderId, ColliderKind, Deck, Flipper,
-    Hole, PathId, PhysCmd, PhysEvent, Sensor, SensorKind, Side, SpawnPoint, TransitPath, Vec2,
-    BALL_BALL_RESTITUTION, BALL_R, DT, GRAVITY_LOWER, GRAVITY_UPPER, NUDGE_DV_X, NUDGE_DV_Y,
-    NUDGE_UP_DV_Y, PLUNGER_V_MIN, PLUNGER_V_RANGE, ROLLING_DRAG, SPINNER_BALL_KEEP, SUBSTEPS, TRANSIT_DECEL,
-    TRANSIT_MAX_SPEED, TRANSIT_MIN_SPEED, V_MAX, WATCHDOG_KICK_SPEED, WATCHDOG_MIN_DISP,
-    WATCHDOG_TIMEOUT_SECS,
+    n_to_world, Ball, BallId, BallMode, Collider, ColliderId, ColliderKind, Deck, Flipper, Hole,
+    PathId, PhysCmd, PhysEvent, Sensor, SensorKind, Shape, Side, SpawnPoint, TransitPath, Vec2,
+    BALL_BALL_RESTITUTION, BALL_R, COLLISION_PASSES, CONTAIN_INSET, CRADLE_SPEED, DT,
+    GRAVITY_LOWER, GRAVITY_UPPER, NUDGE_DV_X, NUDGE_DV_Y, NUDGE_UP_DV_Y, PLUNGER_V_MIN,
+    PLUNGER_V_RANGE, RAMP_MIN_SPEED, ROLLING_DRAG, SPINNER_BALL_KEEP, SUBSTEPS, TRANSIT_DECEL,
+    TRANSIT_MAX_SPEED, TRANSIT_MIN_SPEED, V_MAX, WALL_RESTITUTION, WATCHDOG_KICK_SPEED,
+    WATCHDOG_MIN_DISP, WATCHDOG_TIMEOUT_SECS,
 };
 
 pub const PLUNGER_REST_N: (f32, f32) = (0.938, 0.925);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysStats {
+    pub tunnels: u32,
+    pub contain_fixes: u32,
+    pub under_deck: u32,
+    pub watchdog_kicks: u32,
+    pub cradles: u32,
+}
 
 #[derive(Clone, Debug)]
 pub struct World {
@@ -19,13 +31,23 @@ pub struct World {
     pub sensors: Vec<Sensor>,
     pub holes: Vec<Hole>,
     pub paths: Vec<TransitPath>,
+    /// Upper mini-deck footprint polygon in physics world coordinates.
+    pub footprint: Vec<Vec2>,
+    /// Under-lane corridors `[min, max]` in physics world coordinates where a Lower ball is allowed inside `footprint`.
+    pub under_lanes: Vec<[Vec2; 2]>,
     pub gravity_upper: f32,
     pub sim_time: f32,
     pub next_ball_id: BallId,
-    pub watchdog_kicks: u32,
+    pub stats: PhysStats,
     grid_lower: Grid,
     grid_upper: Grid,
+    dynamic_lower: Vec<usize>,
+    dynamic_upper: Vec<usize>,
     query_buf: Vec<usize>,
+    cand_buf: Vec<usize>,
+    stamp_buf: Vec<u32>,
+    stamp_id: u32,
+    impulsed_buf: Vec<bool>,
     dirty_static_grid: bool,
 }
 
@@ -33,6 +55,72 @@ impl Default for World {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Even-odd point-in-polygon check.
+pub fn point_in_poly(p: Vec2, poly: &[Vec2]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[j];
+        let intersects = ((a.y > p.y) != (b.y > p.y))
+            && (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y + 1e-12) + a.x);
+        if intersects {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Signed distance to polygon boundary (positive = inside, negative = outside).
+fn closest_poly_edge(p: Vec2, poly: &[Vec2]) -> (Vec2, Vec2) {
+    let n = poly.len();
+    let mut best_d2 = f32::MAX;
+    let mut best_cp = poly[0];
+    let mut best_n = Vec2::new(0.0, 1.0);
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        let ab = b - a;
+        let lsq = ab.len_sq();
+        let t = if lsq > 1e-10 {
+            ((p - a).dot(ab) / lsq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let cp = a + ab * t;
+        let d2 = p.dist_sq(cp);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_cp = cp;
+            // Candidate inward normal pointing toward polygon centroid or perpendicular
+            let e = ab.normalized();
+            best_n = e.perp_left();
+        }
+    }
+    (best_cp, best_n)
+}
+
+/// True iff ball center lies within the analytic outer cabinet hull (with `CONTAIN_INSET`).
+#[inline]
+pub fn inside_outer_hull(pos: Vec2) -> bool {
+    let i = CONTAIN_INSET;
+    if pos.x < 0.02 + i - 1e-4 || pos.x > 0.97 - i + 1e-4 || pos.y > 2.0 - i + 1e-4 {
+        return false;
+    }
+    if pos.y < 0.485 {
+        let d = pos.dist(Vec2::new(0.495, 0.485));
+        if d > 0.475 - i + 1e-4 {
+            return false;
+        }
+    }
+    true
 }
 
 impl World {
@@ -44,21 +132,54 @@ impl World {
             sensors: Vec::new(),
             holes: Vec::new(),
             paths: Vec::new(),
+            footprint: Vec::new(),
+            under_lanes: Vec::new(),
             gravity_upper: GRAVITY_UPPER,
             sim_time: 0.0,
             next_ball_id: 1,
-            watchdog_kicks: 0,
+            stats: PhysStats::default(),
             grid_lower: Grid::new(),
             grid_upper: Grid::new(),
-            query_buf: Vec::with_capacity(32),
+            dynamic_lower: Vec::new(),
+            dynamic_upper: Vec::new(),
+            query_buf: Vec::with_capacity(64),
+            cand_buf: Vec::with_capacity(64),
+            stamp_buf: Vec::new(),
+            stamp_id: 0,
+            impulsed_buf: Vec::new(),
             dirty_static_grid: true,
         }
+    }
+
+    pub fn reset_stats(&mut self) {
+        self.stats = PhysStats::default();
     }
 
     pub fn finalize(&mut self) {
         self.grid_lower.rebuild(&self.colliders, Deck::Lower);
         self.grid_upper.rebuild(&self.colliders, Deck::Upper);
+        self.dynamic_lower.clear();
+        self.dynamic_upper.clear();
+        for (idx, c) in self.colliders.iter().enumerate() {
+            if c.is_dynamic() {
+                match c.deck {
+                    Deck::Lower => self.dynamic_lower.push(idx),
+                    Deck::Upper => self.dynamic_upper.push(idx),
+                }
+            }
+        }
+        self.stamp_buf.resize(self.colliders.len(), 0);
+        self.impulsed_buf.resize(self.colliders.len(), false);
         self.dirty_static_grid = false;
+    }
+
+    fn next_stamp(&mut self) -> u32 {
+        self.stamp_id = self.stamp_id.wrapping_add(1);
+        if self.stamp_id == 0 {
+            self.stamp_buf.fill(0);
+            self.stamp_id = 1;
+        }
+        self.stamp_id
     }
 
     pub fn path_by_id(&self, id: PathId) -> Option<&TransitPath> {
@@ -100,6 +221,75 @@ impl World {
         };
         self.balls.push(ball);
         id
+    }
+
+    /// Analytic containment invariant (§1.3). Must be a no-op in valid tests.
+    fn contain(&mut self, ball: &mut Ball) {
+        let i = CONTAIN_INSET;
+        let mut fixed = false;
+
+        if ball.pos.x < 0.02 + i {
+            ball.pos.x = 0.02 + i;
+            if ball.vel.x < 0.0 {
+                ball.vel.x = -ball.vel.x * WALL_RESTITUTION;
+            }
+            fixed = true;
+        } else if ball.pos.x > 0.97 - i {
+            ball.pos.x = 0.97 - i;
+            if ball.vel.x > 0.0 {
+                ball.vel.x = -ball.vel.x * WALL_RESTITUTION;
+            }
+            fixed = true;
+        }
+        if ball.pos.y > 2.0 - i {
+            ball.pos.y = 2.0 - i;
+            if ball.vel.y > 0.0 {
+                ball.vel.y = -ball.vel.y * WALL_RESTITUTION;
+            }
+            fixed = true;
+        }
+        if ball.pos.y < 0.485 {
+            let c = Vec2::new(0.495, 0.485);
+            let max_r = 0.475 - i;
+            let d_vec = ball.pos - c;
+            let d = d_vec.len();
+            if d > max_r && d > 1e-6 {
+                let n = d_vec * (1.0 / d);
+                ball.pos = c + n * max_r;
+                let vn = ball.vel.dot(n);
+                if vn > 0.0 {
+                    ball.vel -= n * ((1.0 + WALL_RESTITUTION) * vn);
+                }
+                fixed = true;
+            }
+        }
+
+        // Upper-deck balls are also clamped to their footprint polygon inset by i.
+        if let BallMode::Free { deck: Deck::Upper } = ball.mode {
+            if self.footprint.len() >= 3 && !point_in_poly(ball.pos, &self.footprint) {
+                let (cp, mut n_in) = closest_poly_edge(ball.pos, &self.footprint);
+                // Orient n_in strictly inward using a tiny step test
+                if !point_in_poly(cp + n_in * 0.005, &self.footprint) {
+                    n_in = -n_in;
+                }
+                ball.pos = cp + n_in * i;
+                let vn = ball.vel.dot(n_in);
+                if vn < 0.0 {
+                    ball.vel -= n_in * ((1.0 + WALL_RESTITUTION) * vn);
+                }
+                fixed = true;
+            }
+        }
+
+        if fixed {
+            self.stats.contain_fixes += 1;
+        }
+    }
+
+    fn is_in_under_lane(&self, pos: Vec2) -> bool {
+        self.under_lanes.iter().any(|&[mn, mx]| {
+            pos.x >= mn.x && pos.x <= mx.x && pos.y >= mn.y && pos.y <= mx.y
+        })
     }
 
     pub fn apply_cmd(&mut self, cmd: PhysCmd, events: &mut Vec<PhysEvent>) {
@@ -165,12 +355,37 @@ impl World {
                 }
             }
             PhysCmd::SetTarget { collider, up } => {
-                if let Some(c) = self.collider_by_id_mut(collider) {
-                    c.enabled = up;
+                if let Some(c_idx) = self.colliders.iter().position(|c| c.id == collider) {
+                    if up {
+                        let deck = self.colliders[c_idx].deck;
+                        let shape = self.colliders[c_idx].shape;
+                        let blocked = self.balls.iter().any(|b| {
+                            matches!(b.mode, BallMode::Free { deck: bd } if bd == deck) && {
+                                let (cp, thick) = crate::physics::collide::closest_point(b.pos, shape);
+                                b.pos.dist(cp) < BALL_R + thick + 0.008
+                            }
+                        });
+                        if blocked {
+                            self.colliders[c_idx].pending_up = true;
+                        } else {
+                            let c = &mut self.colliders[c_idx];
+                            c.enabled = true;
+                            c.target_down = false;
+                            c.pending_up = false;
+                        }
+                    } else {
+                        let c = &mut self.colliders[c_idx];
+                        c.enabled = false;
+                        c.target_down = true;
+                        c.pending_up = false;
+                    }
                 }
             }
             PhysCmd::SetDoor { collider, open } => {
                 if let Some(c) = self.collider_by_id_mut(collider) {
+                    if c.enabled == open {
+                        c.flash_timer = 0.6;
+                    }
                     c.enabled = !open;
                 }
             }
@@ -207,6 +422,8 @@ impl World {
                                 b.vel = vel;
                                 b.watchdog_anchor = b.pos;
                                 b.watchdog_timer = 0.0;
+                                b.cradled = false;
+                                b.cradle_counted = false;
                                 ejected_pos = Some(hl.id);
                             }
                         }
@@ -230,6 +447,8 @@ impl World {
                                 b.pos = start_pos;
                                 b.prev_pos = start_pos;
                                 b.vel = Vec2::ZERO;
+                                b.cradled = false;
+                                b.cradle_counted = false;
                                 events.push(PhysEvent::TransitStart {
                                     ball: b.id,
                                     path,
@@ -274,17 +493,38 @@ impl World {
     fn substep(&mut self, dt: f32, events: &mut Vec<PhysEvent>) {
         self.sim_time += dt;
 
-        // Advance dynamic colliders
-        let mut moved_any = false;
-        for c in &mut self.colliders {
-            if c.is_dynamic() {
-                c.update_dynamic(self.sim_time);
-                moved_any = true;
+        // Advance dynamic colliders & visual drop-target / flash timers
+        for ci in 0..self.colliders.len() {
+            if self.colliders[ci].pending_up {
+                let deck = self.colliders[ci].deck;
+                let shape = self.colliders[ci].shape;
+                let blocked = self.balls.iter().any(|b| {
+                    matches!(b.mode, BallMode::Free { deck: bd } if bd == deck) && {
+                        let (cp, thick) = crate::physics::collide::closest_point(b.pos, shape);
+                        b.pos.dist(cp) < BALL_R + thick + 0.008
+                    }
+                });
+                if !blocked {
+                    let c = &mut self.colliders[ci];
+                    c.enabled = true;
+                    c.target_down = false;
+                    c.pending_up = false;
+                }
             }
-        }
-        if moved_any {
-            self.grid_lower.rebuild(&self.colliders, Deck::Lower);
-            self.grid_upper.rebuild(&self.colliders, Deck::Upper);
+            let c = &mut self.colliders[ci];
+            if c.is_dynamic() {
+                if let Some(hit_pos) = c.update_dynamic(self.sim_time, dt) {
+                    events.push(PhysEvent::Hit {
+                        collider: c.id,
+                        ball: 0,
+                        speed: c.kin_vel.abs().max(1.2),
+                        pos: hit_pos,
+                        deck: c.deck,
+                    });
+                }
+            } else {
+                c.tick_visual(dt);
+            }
         }
 
         // Advance flippers
@@ -312,9 +552,8 @@ impl World {
                         let ticks = (*half_turns_accum / pi) as u32;
                         *half_turns_accum -= ticks as f32 * pi;
                         let pos = match s.shape {
-                            crate::physics::Shape::Segment { a, b, .. } => a.lerp(b, 0.5),
-                            crate::physics::Shape::Circle { c, .. } => c,
-                            crate::physics::Shape::Arc { c, .. } => c,
+                            Shape::Segment { a, b, .. } => a.lerp(b, 0.5),
+                            Shape::Circle { c, .. } | Shape::Arc { c, .. } => c,
                         };
                         events.push(PhysEvent::Spin {
                             spinner: s.id,
@@ -367,6 +606,8 @@ impl World {
                         self.balls[bi].last_sensor = None;
                         self.balls[bi].watchdog_anchor = end_pos;
                         self.balls[bi].watchdog_timer = 0.0;
+                        self.balls[bi].cradled = false;
+                        self.balls[bi].cradle_counted = false;
                         events.push(PhysEvent::DeckChange {
                             ball: self.balls[bi].id,
                             from,
@@ -392,82 +633,192 @@ impl World {
                         Deck::Lower => GRAVITY_LOWER,
                         Deck::Upper => self.gravity_upper,
                     };
-                    let b = &mut self.balls[bi];
-                    b.vel.y += g * dt;
-                    b.vel = b.vel * (1.0 - ROLLING_DRAG * dt);
-                    b.prev_pos = b.pos;
-                    b.pos += b.vel * dt;
-                    b.vel = b.vel.clamp_len(V_MAX);
 
-                    // Broad-phase collider resolution
-                    let grid = match deck {
-                        Deck::Lower => &self.grid_lower,
-                        Deck::Upper => &self.grid_upper,
-                    };
-                    grid.query(b.pos, &mut self.query_buf);
-                    // Avoid duplicate visits when a collider spans multiple cells
-                    let mut checked = [usize::MAX; 64];
-                    let mut checked_n = 0usize;
-                    for &ci in &self.query_buf {
-                        if checked[..checked_n].contains(&ci) {
-                            continue;
+                    // Clamp BEFORE integrating (§1.2)
+                    {
+                        let b = &mut self.balls[bi];
+                        b.vel.y += g * dt;
+                        b.vel = b.vel * (1.0 - ROLLING_DRAG * dt);
+                        b.vel = b.vel.clamp_len(V_MAX);
+                        b.prev_pos = b.pos;
+                        b.pos += b.vel * dt;
+                    }
+
+                    // Swept broadphase query (no 64-cap, stamped dedup)
+                    let prev_pos = self.balls[bi].prev_pos;
+                    let cur_pos = self.balls[bi].pos;
+                    let cur_vel = self.balls[bi].vel;
+                    let mark = self.next_stamp();
+                    match deck {
+                        Deck::Lower => {
+                            self.grid_lower.query_swept(
+                                prev_pos,
+                                cur_pos,
+                                BALL_R + 0.01,
+                                &mut self.stamp_buf,
+                                mark,
+                                &mut self.query_buf,
+                            );
+                            self.cand_buf.clear();
+                            self.cand_buf.extend_from_slice(&self.query_buf);
+                            self.cand_buf.extend_from_slice(&self.dynamic_lower);
                         }
-                        if checked_n < checked.len() {
-                            checked[checked_n] = ci;
-                            checked_n += 1;
+                        Deck::Upper => {
+                            self.grid_upper.query_swept(
+                                prev_pos,
+                                cur_pos,
+                                BALL_R + 0.01,
+                                &mut self.stamp_buf,
+                                mark,
+                                &mut self.query_buf,
+                            );
+                            self.cand_buf.clear();
+                            self.cand_buf.extend_from_slice(&self.query_buf);
+                            self.cand_buf.extend_from_slice(&self.dynamic_upper);
                         }
+                    }
+
+                    // Always-on pass-through monitor (§1.2): detect proper crossing of any solid segment
+                    for &ci in &self.cand_buf {
                         let col = &self.colliders[ci];
-                        if let Some(speed) = resolve_ball_collider(b, col) {
-                            events.push(PhysEvent::Hit {
-                                collider: col.id,
-                                ball: b.id,
-                                speed,
-                                pos: b.pos,
-                                deck,
-                            });
+                        if col.is_solid_for_tunnel_check() {
+                            if let Shape::Segment { a, b, .. } = col.shape {
+                                if segments_properly_cross(prev_pos, cur_pos, a, b) {
+                                    self.stats.tunnels += 1;
+                                }
+                            }
+                        } else if col.enabled {
+                            if let (Some(allow_dir), Shape::Segment { a, b, .. }) = (col.one_way, col.shape) {
+                                if cur_vel.dot(allow_dir) <= 0.0
+                                    && segments_properly_cross(prev_pos, cur_pos, a, b)
+                                {
+                                    self.stats.tunnels += 1;
+                                }
+                            }
                         }
                     }
 
-                    // Flippers on same deck
-                    for fl in &self.flippers {
-                        if fl.deck != deck {
-                            continue;
+                    // Multi-pass position projection + single impulse per collider
+                    for &ci in &self.cand_buf {
+                        self.impulsed_buf[ci] = false;
+                    }
+                    let mut fl_impulsed = [false; 8];
+                    let mut touching_cradle_any = false;
+
+                    for pass in 0..COLLISION_PASSES {
+                        let mut any = false;
+                        for &ci in &self.cand_buf {
+                            let apply_imp = pass == 0 || !self.impulsed_buf[ci];
+                            let (proj, hit_spd) = resolve_ball_collider_pass(
+                                &mut self.balls[bi],
+                                &mut self.colliders[ci],
+                                apply_imp,
+                            );
+                            if proj {
+                                any = true;
+                                if apply_imp && hit_spd.is_some() {
+                                    self.impulsed_buf[ci] = true;
+                                }
+                                if let Some(speed) = hit_spd {
+                                    events.push(PhysEvent::Hit {
+                                        collider: self.colliders[ci].id,
+                                        ball: self.balls[bi].id,
+                                        speed,
+                                        pos: self.balls[bi].pos,
+                                        deck,
+                                    });
+                                }
+                            }
                         }
-                        if let Some(speed) = resolve_ball_flipper(b, fl, dt) {
-                            events.push(PhysEvent::FlipperHit {
-                                flipper: fl.id,
-                                ball: b.id,
-                                speed,
-                                pos: b.pos,
-                                deck,
-                            });
+
+                        for (fi, fl) in self.flippers.iter().enumerate() {
+                            if fl.deck != deck {
+                                continue;
+                            }
+                            let already = fi < fl_impulsed.len() && fl_impulsed[fi];
+                            let apply_imp = pass == 0 || !already;
+                            let (proj, hit_spd, cradle_touch) = resolve_ball_flipper_pass(
+                                &mut self.balls[bi],
+                                fl,
+                                dt,
+                                apply_imp,
+                            );
+                            if cradle_touch {
+                                touching_cradle_any = true;
+                            }
+                            if proj {
+                                any = true;
+                                if apply_imp && hit_spd.is_some() && fi < fl_impulsed.len() {
+                                    fl_impulsed[fi] = true;
+                                }
+                                if let Some(speed) = hit_spd {
+                                    events.push(PhysEvent::FlipperHit {
+                                        flipper: fl.id,
+                                        ball: self.balls[bi].id,
+                                        speed,
+                                        pos: self.balls[bi].pos,
+                                        deck,
+                                    });
+                                }
+                            }
+                        }
+
+                        if !any {
+                            break;
                         }
                     }
 
-                    // Keep speed clamped after impulses too
-                    b.vel = b.vel.clamp_len(V_MAX);
+                    // Keep speed clamped after impulses
+                    self.balls[bi].vel = self.balls[bi].vel.clamp_len(V_MAX);
 
-                    // Safety net: hard outer bounds clamp so numerical anomalies never escape cabinet
-                    b.pos.x = b.pos.x.clamp(0.015, 0.985);
-                    b.pos.y = b.pos.y.clamp(0.01, 2.02);
+                    // Analytic containment invariant (§1.3)
+                    let mut b_tmp = self.balls[bi].clone();
+                    self.contain(&mut b_tmp);
+                    self.balls[bi] = b_tmp;
 
-                    // Automatic stuck-ball watchdog (never triggers on InPlunger / Transit / Captured)
-                    if b.pos.dist(b.watchdog_anchor) >= WATCHDOG_MIN_DISP {
+                    // Under-deck invariant (§1.5): Deck::Lower ball must never be inside mini-deck footprint unless in an under-lane
+                    if deck == Deck::Lower && self.footprint.len() >= 3 {
+                        let p = self.balls[bi].pos;
+                        if point_in_poly(p, &self.footprint) && !self.is_in_under_lane(p) {
+                            self.stats.under_deck += 1;
+                        }
+                    }
+
+                    // Cradle tracking & watchdog (skipped while cradled, §1.6)
+                    let b = &mut self.balls[bi];
+                    if touching_cradle_any && b.vel.len() < CRADLE_SPEED {
+                        b.cradled = true;
                         b.watchdog_anchor = b.pos;
                         b.watchdog_timer = 0.0;
-                    } else {
-                        b.watchdog_timer += dt;
-                        if b.watchdog_timer >= WATCHDOG_TIMEOUT_SECS {
-                            let target = match deck {
-                                Deck::Lower => Vec2::new(0.45, 1.35),
-                                Deck::Upper => Vec2::new(0.45, 0.56),
-                            };
-                            let to_center = (target - b.pos).normalized_or(Vec2::new(-0.3, 1.0));
-                            let kick_dir = (to_center + Vec2::new(0.0, 0.35)).normalized();
-                            b.vel = kick_dir * WATCHDOG_KICK_SPEED;
+                        if !b.cradle_counted {
+                            b.cradle_counted = true;
+                            self.stats.cradles += 1;
+                        }
+                    } else if !touching_cradle_any || b.vel.len() > CRADLE_SPEED * 2.5 {
+                        b.cradled = false;
+                        if !touching_cradle_any {
+                            b.cradle_counted = false;
+                        }
+                    }
+
+                    if !b.cradled {
+                        if b.pos.dist(b.watchdog_anchor) >= WATCHDOG_MIN_DISP {
                             b.watchdog_anchor = b.pos;
                             b.watchdog_timer = 0.0;
-                            self.watchdog_kicks += 1;
+                        } else {
+                            b.watchdog_timer += dt;
+                            if b.watchdog_timer >= WATCHDOG_TIMEOUT_SECS {
+                                let target = match deck {
+                                    Deck::Lower => Vec2::new(0.45, 1.35),
+                                    Deck::Upper => Vec2::new(0.45, 0.56),
+                                };
+                                let to_center = (target - b.pos).normalized_or(Vec2::new(-0.3, 1.0));
+                                let kick_dir = (to_center + Vec2::new(0.0, 0.35)).normalized();
+                                b.vel = kick_dir * WATCHDOG_KICK_SPEED;
+                                b.watchdog_anchor = b.pos;
+                                b.watchdog_timer = 0.0;
+                                self.stats.watchdog_kicks += 1;
+                            }
                         }
                     }
 
@@ -530,9 +881,11 @@ impl World {
                                 }
                             }
                             SensorKind::RampMouth { path, alt_path, v_min, dir, gate_open } => {
-                                let approach = b.vel.dot(dir.normalized_or(Vec2::new(0.0, -1.0)));
+                                let n_in = dir.normalized_or(Vec2::new(0.0, -1.0));
+                                let approach = b.vel.dot(n_in);
+                                let req = v_min.max(RAMP_MIN_SPEED);
                                 if approach > 0.2 {
-                                    if approach >= v_min && gate_open {
+                                    if approach >= req && gate_open {
                                         if let Some(tp) = self.paths.iter().find(|p| p.id == path) {
                                             b.mode = BallMode::Transit {
                                                 path,
@@ -554,7 +907,7 @@ impl World {
                                             });
                                         }
                                     } else if let Some(alt_id) = alt_path {
-                                        if approach >= v_min * 0.78 {
+                                        if approach >= RAMP_MIN_SPEED {
                                             if let Some(tp) = self.paths.iter().find(|p| p.id == alt_id) {
                                                 b.mode = BallMode::Transit {
                                                     path: alt_id,
@@ -576,7 +929,7 @@ impl World {
                                                 });
                                             }
                                         } else {
-                                            b.vel -= dir * (1.3 * approach);
+                                            // Slow ball continues to the chute's physical rubber backstop (§1.4)
                                             events.push(PhysEvent::RampReject {
                                                 sensor: sid,
                                                 ball: b.id,
@@ -585,7 +938,7 @@ impl World {
                                             });
                                         }
                                     } else {
-                                        b.vel -= dir * (1.3 * approach);
+                                        // Slow or closed ramp: no invisible bounce, let physical backstop handle it (§1.4)
                                         events.push(PhysEvent::RampReject {
                                             sensor: sid,
                                             ball: b.id,
@@ -597,7 +950,7 @@ impl World {
                             }
                             SensorKind::Diverter { path, dir, open } => {
                                 let approach = b.vel.dot(dir.normalized_or(Vec2::new(-1.0, 0.0)));
-                                if open && approach > 0.6 {
+                                if open && approach > 0.45 {
                                     if let Some(tp) = self.paths.iter().find(|p| p.id == path) {
                                         b.mode = BallMode::Transit {
                                             path,

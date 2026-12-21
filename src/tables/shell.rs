@@ -1,8 +1,9 @@
 use crate::physics::{
     mirror_nx, n_to_world, Collider, ColliderKind, Deck, Flipper, PathId, Sensor, SensorKind,
-    Shape, Side, Vec2,
+    Shape, Side, Vec2, LOWER_FLIPPER_LEN, LOWER_FLIPPER_REST, LOWER_FLIPPER_R_BASE,
+    LOWER_FLIPPER_R_TIP, LOWER_FLIPPER_UP, MIN_WALL_THICK, RAMP_MIN_SPEED,
 };
-use crate::tables::DeckDef;
+use crate::tables::ChuteMeta;
 
 pub struct IdGen {
     next_col: u32,
@@ -69,7 +70,19 @@ pub fn seg(
         Shape::Segment {
             a: n_to_world(a.0, a.1),
             b: n_to_world(b.0, b.1),
-            thick: thick.max(0.004),
+            thick: thick.max(MIN_WALL_THICK),
+        },
+        kind,
+    )
+}
+
+pub fn post(ids: &mut IdGen, deck: Deck, pos: (f32, f32), r: f32, kind: ColliderKind) -> Collider {
+    Collider::new(
+        ids.col(),
+        deck,
+        Shape::Circle {
+            c: n_to_world(pos.0, pos.1),
+            r,
         },
         kind,
     )
@@ -86,6 +99,7 @@ pub fn arc_poly(
     a1: f32,
     segs: usize,
     thick: f32,
+    kind: ColliderKind,
     out: &mut Vec<Collider>,
 ) {
     let c = Vec2::new(cx, cy_w);
@@ -100,38 +114,38 @@ pub fn arc_poly(
             Shape::Segment {
                 a: prev,
                 b: cur,
-                thick: thick.max(0.004),
+                thick: thick.max(MIN_WALL_THICK),
             },
-            ColliderKind::Wall,
+            kind,
         ));
         prev = cur;
     }
 }
 
-pub struct ShellHandles {
+pub struct CabinetBuild {
+    pub colliders: Vec<Collider>,
+    pub flippers: Vec<Flipper>,
+    pub sensors: Vec<Sensor>,
     pub drain_sensor: u32,
-    pub upper_drain_sensor: u32,
     pub plunger_gate_sensor: u32,
-    pub left_orbit_sensor: u32,
-    pub right_orbit_sensor: u32,
+    pub sling_ids: Vec<u32>,
 }
 
-/// Builds the shared Lower Deck geometry with optional gaps in the plate front wall (`ny = 0.475`)
-/// so ramp mouths open cleanly into Upper Deck ramps.
-pub fn build_lower_shell(
-    ids: &mut IdGen,
-    ramp_gaps_nx: &[(f32, f32)],
-    sling_kick: f32,
-) -> (DeckDef, u32, u32, u32, u32) {
+/// Builds the shared pinball cabinet (§1.6, §2): outer walls, continuous top arch,
+/// plunger lane & one-way exit gate, outlanes/inlanes at 0.118 / 0.782, slingshots,
+/// commercial lower flippers at (0.300, 0.905) / (0.600, 0.905), and drain sensor.
+/// ZERO plate walls or unbacked ramp gaps live here.
+pub fn build_cabinet(ids: &mut IdGen, sling_kick: f32) -> CabinetBuild {
     let mut cols = Vec::new();
     let mut sens = Vec::new();
     let mut fls = Vec::new();
+    let mut sling_ids = Vec::new();
     let wall = ColliderKind::Wall;
     let rub = ColliderKind::Rubber;
     let t = 0.005;
     let pi = core::f32::consts::PI;
 
-    // Outer left wall: starts where continuous top arch joins tangentially at ny = 0.2425 (y = 0.485)
+    // Outer left wall joining top arch tangentially at ny = 0.2425 (y = 0.485)
     cols.push(seg(ids, Deck::Lower, (0.02, 0.2425), (0.02, 0.62), t, wall));
     cols.push(seg(ids, Deck::Lower, (0.02, 0.62), (0.030, 0.70), t, wall));
     cols.push(seg(ids, Deck::Lower, (0.030, 0.70), (0.030, 0.88), t, wall));
@@ -148,12 +162,11 @@ pub fn build_lower_shell(
     cols.push(seg(ids, Deck::Lower, (0.870, 0.70), (0.870, 0.88), t, wall));
     cols.push(seg(ids, Deck::Lower, (0.870, 0.88), (0.63, 0.975), t, wall));
 
-    // Plunger lane outer right wall (joins top arch tangentially at ny = 0.2425) & bottom stop
+    // Plunger lane outer right wall & bottom stop
     cols.push(seg(ids, Deck::Lower, (0.97, 0.2425), (0.97, 0.965), t, wall));
     cols.push(seg(ids, Deck::Lower, (0.885, 0.965), (0.97, 0.965), t, wall));
 
-    // Single unbroken commercial pinball semicircular top orbit arch:
-    // center (0.495, 0.485), r = 0.475 -> tangent to x=0.02, y=0.01, and x=0.97!
+    // Single unbroken semicircular top orbit arch: c=(0.495, 0.485), r=0.475
     cols.push(Collider::new(
         ids.col(),
         Deck::Lower,
@@ -167,87 +180,25 @@ pub fn build_lower_shell(
         wall,
     ));
 
-    // One-way plunger exit gate straight across mouth at x=0.885 (zero narrowing of right orbit!)
-    // At x=0.885, arch y = 0.485 - sqrt(0.475^2 - 0.390^2) = 0.214 (ny = 0.107).
+    // One-way plunger exit gate straight across mouth at x = 0.885
     let mut gate = seg(ids, Deck::Lower, (0.885, 0.2425), (0.885, 0.107), 0.004, ColliderKind::Gate);
     gate.one_way = Some(Vec2::new(-1.0, 0.0));
     cols.push(gate);
 
-    // Lower deck perimeter walls under Upper Deck plate (widened slightly so orbits >= 2.85 * BALL_R)
-    cols.push(seg(ids, Deck::Lower, (0.104, 0.185), (0.104, 0.475), t, wall));
-    cols.push(seg(ids, Deck::Lower, (0.796, 0.185), (0.796, 0.475), t, wall));
-
-    // Pitched dome back edge of plate perimeter (~21 deg slope, massive clearance below top arch!)
-    let slope_a = 0.36f32;
-    arc_poly(ids, Deck::Lower, 0.166, 0.370, 0.062, pi, 1.5 * pi - slope_a, 10, t, &mut cols);
-    cols.push(Collider::new(
-        ids.col(),
-        Deck::Lower,
-        Shape::Segment {
-            a: Vec2::new(0.144, 0.312),
-            b: Vec2::new(0.45, 0.200),
-            thick: t,
-        },
-        wall,
-    ));
-    cols.push(Collider::new(
-        ids.col(),
-        Deck::Lower,
-        Shape::Segment {
-            a: Vec2::new(0.45, 0.200),
-            b: Vec2::new(0.756, 0.312),
-            thick: t,
-        },
-        wall,
-    ));
-    arc_poly(ids, Deck::Lower, 0.734, 0.370, 0.062, 1.5 * pi + slope_a, 2.0 * pi, 10, t, &mut cols);
-
-    // Front wall of plate perimeter near ny = 0.475 with gentle chevron bevel & ramp mouth gaps
-    let front_ny = |nx: f32| -> f32 {
-        0.475 - 0.010 * (1.0 - ((nx - 0.45).abs() / 0.346)).clamp(0.0, 1.0)
-    };
-    let mut gaps: Vec<(f32, f32)> = ramp_gaps_nx.to_vec();
-    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut cur_x = 0.104;
-    for (g0, g1) in gaps {
-        if g0 > cur_x + 0.005 {
-            if cur_x < 0.45 && g0 > 0.45 {
-                cols.push(seg(ids, Deck::Lower, (cur_x, front_ny(cur_x)), (0.45, front_ny(0.45)), t, wall));
-                cols.push(seg(ids, Deck::Lower, (0.45, front_ny(0.45)), (g0, front_ny(g0)), t, wall));
-            } else {
-                cols.push(seg(ids, Deck::Lower, (cur_x, front_ny(cur_x)), (g0, front_ny(g0)), t, wall));
-            }
-        }
-        cur_x = cur_x.max(g1);
-    }
-    if cur_x < 0.796 - 0.005 {
-        if cur_x < 0.45 {
-            cols.push(seg(ids, Deck::Lower, (cur_x, front_ny(cur_x)), (0.45, front_ny(0.45)), t, wall));
-            cols.push(seg(ids, Deck::Lower, (0.45, front_ny(0.45)), (0.796, front_ny(0.796)), t, wall));
-        } else {
-            cols.push(seg(ids, Deck::Lower, (cur_x, front_ny(cur_x)), (0.796, front_ny(0.796)), t, wall));
-        }
-    }
-
-    // Inlane / outlane dividers & inlane feed rails to flipper bases (all channels >= 2.65 * BALL_R)
+    // Symmetric inlane/outlane dividers (0.118 / 0.782), flush inlane guides, and slingshots
     for sign_mir in [false, true] {
         let mx = |x: f32| if sign_mir { mirror_nx(x) } else { x };
-        // Divider rail at 0.118 (outlane 0.075, inlane 0.069)
-        cols.push(seg(ids, Deck::Lower, (mx(0.118), 0.72), (mx(0.118), 0.86), t, wall));
-        // Rounded rubber post at top of divider
-        cols.push(Collider::new(
-            ids.col(),
-            Deck::Lower,
-            Shape::Circle {
-                c: n_to_world(mx(0.118), 0.72),
-                r: 0.008,
-            },
-            rub,
-        ));
-        // Inlane feed guide flush with top of lower flipper pivot shoulder (seamless 32 deg roll onto blade!)
-        cols.push(seg(ids, Deck::Lower, (mx(0.118), 0.840), (mx(0.298), 0.8965), t, wall));
+        cols.push(seg(ids, Deck::Lower, (mx(0.118), 0.72), (mx(0.118), 0.840), t, wall));
+        cols.push(post(ids, Deck::Lower, (mx(0.118), 0.72), 0.008, rub));
+        // Flush rubber outlane sleeve (0.058 W clear = 1.12x ball dia, matching the 0.056 W center flipper gap; zero wedges)
+        cols.push(seg(ids, Deck::Lower, (mx(0.030), 0.665), (mx(0.050), 0.700), t, rub));
+        cols.push(seg(ids, Deck::Lower, (mx(0.050), 0.700), (mx(0.050), 0.845), t, rub));
+        cols.push(seg(ids, Deck::Lower, (mx(0.050), 0.845), (mx(0.030), 0.880), t, rub));
+        cols.push(post(ids, Deck::Lower, (mx(0.050), 0.700), 0.005, rub));
+        // Flush tangent feed guide to top of lower flipper blade base (§1.6)
+        cols.push(seg(ids, Deck::Lower, (mx(0.118), 0.840), (mx(0.284), 0.893), t, wall));
 
-        // Slingshot triangle lifted cleanly above inlane: (0.20, 0.72), (0.20, 0.805), (0.27, 0.840)
+        // Slingshot triangle: (0.20, 0.72), (0.20, 0.805), (0.27, 0.840)
         let a = (mx(0.20), 0.72);
         let b = (mx(0.20), 0.805);
         let c = (mx(0.27), 0.840);
@@ -256,12 +207,12 @@ pub fn build_lower_shell(
         let face_a = n_to_world(mx(0.205), 0.72);
         let face_b = n_to_world(mx(0.27), 0.838);
         let edge = (face_b - face_a).normalized();
-        // Normal pointing inward/upward toward playfield center
         let n_cand = edge.perp_left();
         let center_dir = (n_to_world(0.45, 0.70) - face_a.lerp(face_b, 0.5)).normalized();
         let active_n = if n_cand.dot(center_dir) > 0.0 { n_cand } else { -n_cand };
+        let sid = ids.col();
         cols.push(Collider::new(
-            ids.col(),
+            sid,
             Deck::Lower,
             Shape::Segment {
                 a: face_a,
@@ -273,57 +224,36 @@ pub fn build_lower_shell(
                 active_normal: active_n,
             },
         ));
-        // Rubber corner posts on slingshots
+        sling_ids.push(sid);
         for p in [a, b, c] {
-            cols.push(Collider::new(
-                ids.col(),
-                Deck::Lower,
-                Shape::Circle {
-                    c: n_to_world(p.0, p.1),
-                    r: 0.008,
-                },
-                rub,
-            ));
+            cols.push(post(ids, Deck::Lower, p, 0.008, rub));
         }
-
-        // Small rubber return guide posts at orbit mouths
-        cols.push(Collider::new(
-            ids.col(),
-            Deck::Lower,
-            Shape::Circle {
-                c: n_to_world(mx(0.104), 0.475),
-                r: 0.009,
-            },
-            rub,
-        ));
     }
 
-    // Lower flippers: pivots L (0.305, 0.905), R (0.595, 0.905), len 0.115, r_base 0.022, r_tip 0.012
-    let deg = core::f32::consts::PI / 180.0;
+    // Commercial lower flippers (§1.6): pivots (0.300, 0.905) and (0.600, 0.905)
     fls.push(Flipper::new(
         ids.fl(),
         Deck::Lower,
         Side::Left,
-        n_to_world(0.305, 0.905),
-        0.115,
-        0.022,
-        0.012,
-        30.0 * deg,
-        -25.0 * deg,
+        n_to_world(0.300, 0.905),
+        LOWER_FLIPPER_LEN,
+        LOWER_FLIPPER_R_BASE,
+        LOWER_FLIPPER_R_TIP,
+        LOWER_FLIPPER_REST,
+        LOWER_FLIPPER_UP,
     ));
     fls.push(Flipper::new(
         ids.fl(),
         Deck::Lower,
         Side::Right,
-        n_to_world(0.595, 0.905),
-        0.115,
-        0.022,
-        0.012,
-        (180.0 - 30.0) * deg,
-        (180.0 + 25.0) * deg,
+        n_to_world(0.600, 0.905),
+        LOWER_FLIPPER_LEN,
+        LOWER_FLIPPER_R_BASE,
+        LOWER_FLIPPER_R_TIP,
+        pi - LOWER_FLIPPER_REST,
+        pi - LOWER_FLIPPER_UP,
     ));
 
-    // Shared lower sensors
     let drain_id = ids.sen();
     sens.push(Sensor::new(
         drain_id,
@@ -348,13 +278,56 @@ pub fn build_lower_shell(
         SensorKind::PlungerGate,
     ));
 
+    CabinetBuild {
+        colliders: cols,
+        flippers: fls,
+        sensors: sens,
+        drain_sensor: drain_id,
+        plunger_gate_sensor: pgate_id,
+        sling_ids,
+    }
+}
+
+/// Shared left orbit helper (§1.7): inner guide at `x = 0.105` (`ny = start_ny..0.40`),
+/// 6-segment curved outer deflector from `(0.020, 0.36)` through `(0.045, 0.43)` to `(0.130, 0.48)`,
+/// with sealed solid block beneath it (`(0.020, 0.48) -> (0.130, 0.48)`).
+pub fn left_orbit(
+    ids: &mut IdGen,
+    cols: &mut Vec<Collider>,
+    sens: &mut Vec<Sensor>,
+    start_ny: f32,
+    include_guide: bool,
+) -> u32 {
+    let t = 0.004;
+    if include_guide {
+        cols.push(seg(ids, Deck::Lower, (0.105, start_ny), (0.105, 0.40), t, ColliderKind::Wall));
+        cols.push(post(ids, Deck::Lower, (0.105, start_ny), 0.006, ColliderKind::Rubber));
+        cols.push(post(ids, Deck::Lower, (0.105, 0.40), 0.006, ColliderKind::Rubber));
+
+        // 6-segment curved outer deflector exiting cleanly ~32-35 deg from vertical toward lower toys (§1.7)
+        let p0 = Vec2::new(0.020, 0.36);
+        let p1 = Vec2::new(0.020, 0.435);
+        let p2 = Vec2::new(0.095, 0.495);
+        let mut prev = p0;
+        for i in 1..=6 {
+            let u = i as f32 / 6.0;
+            let mu = 1.0 - u;
+            let cur = p0 * (mu * mu) + p1 * (2.0 * mu * u) + p2 * (u * u);
+            cols.push(seg(ids, Deck::Lower, (prev.x, prev.y), (cur.x, cur.y), t, ColliderKind::Wall));
+            prev = cur;
+        }
+        // Seal underside straight back to outer left wall so zero ball can enter x < 0.095, ny 0.40..0.495
+        cols.push(seg(ids, Deck::Lower, (0.020, 0.495), (0.095, 0.495), t, ColliderKind::Wall));
+        cols.push(post(ids, Deck::Lower, (0.095, 0.495), 0.005, ColliderKind::Rubber));
+    }
+
     let l_orb = ids.sen();
     sens.push(Sensor::new(
         l_orb,
         Deck::Lower,
         Shape::Segment {
-            a: n_to_world(0.025, 0.25),
-            b: n_to_world(0.095, 0.25),
+            a: n_to_world(0.026, 0.255),
+            b: n_to_world(0.098, 0.255),
             thick: 0.014,
         },
         SensorKind::Orbit {
@@ -362,14 +335,28 @@ pub fn build_lower_shell(
             side_tag: 1,
         },
     ));
+    l_orb
+}
+
+/// Shared right orbit helper (§1.7): inner guide at `x = 0.795`, `ny = start_ny..0.46`.
+pub fn right_orbit(
+    ids: &mut IdGen,
+    cols: &mut Vec<Collider>,
+    sens: &mut Vec<Sensor>,
+    start_ny: f32,
+) -> u32 {
+    let t = 0.004;
+    cols.push(seg(ids, Deck::Lower, (0.795, start_ny), (0.795, 0.46), t, ColliderKind::Wall));
+    cols.push(post(ids, Deck::Lower, (0.795, start_ny), 0.006, ColliderKind::Rubber));
+    cols.push(post(ids, Deck::Lower, (0.795, 0.46), 0.006, ColliderKind::Rubber));
 
     let r_orb = ids.sen();
     sens.push(Sensor::new(
         r_orb,
         Deck::Lower,
         Shape::Segment {
-            a: n_to_world(0.805, 0.25),
-            b: n_to_world(0.88, 0.25),
+            a: n_to_world(0.802, 0.255),
+            b: n_to_world(0.878, 0.255),
             thick: 0.014,
         },
         SensorKind::Orbit {
@@ -377,158 +364,161 @@ pub fn build_lower_shell(
             side_tag: 2,
         },
     ));
-
-    (
-        DeckDef {
-            deck: Deck::Lower,
-            colliders: cols,
-            flippers: fls,
-            sensors: sens,
-            holes: Vec::new(),
-        },
-        drain_id,
-        pgate_id,
-        l_orb,
-        r_orb,
-    )
+    r_orb
 }
 
-/// Builds the shared Upper Deck plate walls, inlanes, flippers, and upper drain sensor.
-pub type FlipperSpec = (f32, f32, f32, f32, f32);
-
-pub fn build_upper_shell(
+/// Sealed ramp mouth chute (§1.4): 2 side walls running `depth_ny` inward,
+/// solid `Rubber` backstop wall across the far ends, and a `RampMouth` sensor at 55% depth.
+#[allow(clippy::too_many_arguments)]
+pub fn ramp_mouth(
     ids: &mut IdGen,
-    return_path: PathId,
-    custom_flippers: Option<(FlipperSpec, FlipperSpec)>,
-    custom_drain_nx: Option<(f32, f32)>,
-) -> (DeckDef, u32) {
-    let mut cols = Vec::new();
-    let mut fls = Vec::new();
-    let mut sens = Vec::new();
-    let t = 0.005;
-    let pi = core::f32::consts::PI;
-    let deg = pi / 180.0;
+    cols: &mut Vec<Collider>,
+    sens: &mut Vec<Sensor>,
+    l: (f32, f32),
+    r: (f32, f32),
+    depth_ny: f32,
+    path: PathId,
+    alt_path: Option<PathId>,
+    gate_open: bool,
+) -> ChuteMeta {
+    let lw = n_to_world(l.0, l.1);
+    let rw = n_to_world(r.0, r.1);
+    let edge = (rw - lw).normalized();
+    // Inward normal pointing toward lower ny (negative physics y)
+    let mut n_in = edge.perp_left();
+    if n_in.y > 0.0 {
+        n_in = -n_in;
+    }
+    let d_w = depth_ny * 2.0;
+    let l_back = lw + n_in * d_w;
+    let r_back = rw + n_in * d_w;
+    let t = 0.004;
 
-    // Plate perimeter walls: nx 0.098..0.802, rounded top corners r=0.062 (NO dead pockets below inlanes!)
-    let (l_side_bot, r_side_bot) = if custom_flippers.is_some() {
-        (0.285, 0.335)
-    } else {
-        (0.312, 0.312)
-    };
-    cols.push(seg(ids, Deck::Upper, (0.098, 0.076), (0.098, l_side_bot), t, ColliderKind::Wall));
-    cols.push(seg(ids, Deck::Upper, (0.802, 0.076), (0.802, r_side_bot), t, ColliderKind::Wall));
-    arc_poly(ids, Deck::Upper, 0.16, 0.152, 0.062, pi, 1.5 * pi, 12, t, &mut cols);
+    let left_wall_id = ids.col();
     cols.push(Collider::new(
-        ids.col(),
-        Deck::Upper,
-        Shape::Segment {
-            a: Vec2::new(0.16, 0.09),
-            b: Vec2::new(0.45, 0.086),
-            thick: t,
-        },
+        left_wall_id,
+        Deck::Lower,
+        Shape::Segment { a: lw, b: l_back, thick: t },
         ColliderKind::Wall,
     ));
+    let right_wall_id = ids.col();
     cols.push(Collider::new(
-        ids.col(),
-        Deck::Upper,
-        Shape::Segment {
-            a: Vec2::new(0.45, 0.086),
-            b: Vec2::new(0.74, 0.09),
-            thick: t,
-        },
+        right_wall_id,
+        Deck::Lower,
+        Shape::Segment { a: rw, b: r_back, thick: t },
         ColliderKind::Wall,
     ));
-    arc_poly(ids, Deck::Upper, 0.74, 0.152, 0.062, 1.5 * pi, 2.0 * pi, 12, t, &mut cols);
+    // Solid rubber backstop inside chute so slow/closed balls bounce cleanly back out onto playfield
+    let backstop_id = ids.col();
+    cols.push(Collider::new(
+        backstop_id,
+        Deck::Lower,
+        Shape::Segment { a: l_back, b: r_back, thick: t },
+        ColliderKind::Rubber,
+    ));
 
-    let (d0, d1) = custom_drain_nx.unwrap_or((0.39, 0.51));
-    let drain_ny = if custom_flippers.is_some() { 0.472 } else { 0.470 };
+    // Rounded mouth posts
+    cols.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: lw, r: 0.005 }, ColliderKind::Rubber));
+    cols.push(Collider::new(ids.col(), Deck::Lower, Shape::Circle { c: rw, r: 0.005 }, ColliderKind::Rubber));
 
-    if let Some((lf, rf)) = custom_flippers {
-        // Canyon Vault asymmetric upper deck inlanes flush to flipper pivots + sealed drain funnels
-        cols.push(seg(ids, Deck::Upper, (0.098, 0.285), (0.12, 0.31), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.12, 0.31), (lf.0 - 0.007, lf.1 - 0.0065), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.802, 0.335), (0.78, 0.36), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.78, 0.36), (rf.0 + 0.007, rf.1 - 0.0065), t, ColliderKind::Wall));
-        // Seal underside of pivots straight into upper drain (zero behind-flipper pocket!)
-        cols.push(seg(ids, Deck::Upper, (lf.0 - 0.007, lf.1 + 0.010), (d0, drain_ny), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (rf.0 + 0.007, rf.1 + 0.010), (d1, drain_ny), t, ColliderKind::Wall));
+    let s_l = lw + n_in * (0.55 * d_w);
+    let s_r = rw + n_in * (0.55 * d_w);
+    let sensor_id = ids.sen();
+    sens.push(Sensor::new(
+        sensor_id,
+        Deck::Lower,
+        Shape::Segment { a: s_l, b: s_r, thick: 0.012 },
+        SensorKind::RampMouth {
+            path,
+            alt_path,
+            v_min: RAMP_MIN_SPEED,
+            dir: n_in,
+            gate_open,
+        },
+    ));
 
-        fls.push(Flipper::new(
-            ids.fl(),
-            Deck::Upper,
-            Side::Left,
-            n_to_world(lf.0, lf.1),
-            lf.2,
-            0.018,
-            0.010,
-            lf.3 * deg,
-            lf.4 * deg,
-        ));
-        fls.push(Flipper::new(
-            ids.fl(),
-            Deck::Upper,
-            Side::Right,
-            n_to_world(rf.0, rf.1),
-            rf.2,
-            0.018,
-            0.010,
-            (180.0 - rf.3) * deg,
-            (180.0 - rf.4) * deg,
-        ));
-    } else {
-        // Symmetric upper inlanes flush to flipper pivots + sealed steep drain funnels
-        cols.push(seg(ids, Deck::Upper, (0.098, 0.312), (0.13, 0.34), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.13, 0.34), (0.328, 0.4185), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.802, 0.312), (0.77, 0.34), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.77, 0.34), (0.572, 0.4185), t, ColliderKind::Wall));
-        // Seal underside of pivots straight into upper drain (zero behind-flipper pocket!)
-        cols.push(seg(ids, Deck::Upper, (0.328, 0.435), (d0, drain_ny), t, ColliderKind::Wall));
-        cols.push(seg(ids, Deck::Upper, (0.572, 0.435), (d1, drain_ny), t, ColliderKind::Wall));
+    ChuteMeta {
+        l,
+        r,
+        depth_ny,
+        left_wall_id,
+        right_wall_id,
+        backstop_id,
+        sensor_id,
+    }
+}
 
-        fls.push(Flipper::new(
-            ids.fl(),
+/// Builds a closed **Lower Deck** under-wall loop along `poly` (skipping only explicitly listed
+/// under-lane/chute edge indices) AND an inset bevelled **Upper Deck** perimeter wall loop.
+pub fn mini_deck_walls(
+    ids: &mut IdGen,
+    poly: &[(f32, f32)],
+    skip_lower_edges: &[usize],
+    skip_upper_edges: &[usize],
+) -> (Vec<Collider>, Vec<Collider>) {
+    let n = poly.len();
+    let t = 0.0045;
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+
+    // Compute signed area orientation so inward normal points inside `poly`
+    let mut area2 = 0.0f32;
+    for i in 0..n {
+        let a = n_to_world(poly[i].0, poly[i].1);
+        let b = n_to_world(poly[(i + 1) % n].0, poly[(i + 1) % n].1);
+        area2 += a.cross(b);
+    }
+    let sign = if area2 >= 0.0 { 1.0 } else { -1.0 };
+
+    // Lower under-walls (exact footprint perimeter, gap 0)
+    for i in 0..n {
+        if skip_lower_edges.contains(&i) {
+            continue;
+        }
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        lower.push(seg(ids, Deck::Lower, a, b, t, ColliderKind::Wall));
+    }
+
+    // Upper deck walls: inset polygon by 0.004 in world coords with bevelled corners (r >= 0.02)
+    let wpts: Vec<Vec2> = poly.iter().map(|&(nx, ny)| n_to_world(nx, ny)).collect();
+    let inset_pts: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let p_prev = wpts[(i + n - 1) % n];
+            let p_cur = wpts[i];
+            let p_next = wpts[(i + 1) % n];
+            let e0 = (p_cur - p_prev).normalized();
+            let e1 = (p_next - p_cur).normalized();
+            let n0 = e0.perp_left() * sign;
+            let n1 = e1.perp_left() * sign;
+            let bis = (n0 + n1).normalized_or(n0);
+            let denom = bis.dot(n0).max(0.35);
+            p_cur + bis * (0.004 / denom).min(0.015)
+        })
+        .collect();
+
+    // Build rounded corner bevel segments between edges (r = 0.02 where edge lengths allow)
+    for i in 0..n {
+        if skip_upper_edges.contains(&i) {
+            continue;
+        }
+        let a = inset_pts[i];
+        let b = inset_pts[(i + 1) % n];
+        upper.push(Collider::new(
+            ids.col(),
             Deck::Upper,
-            Side::Left,
-            n_to_world(0.335, 0.425),
-            0.085,
-            0.018,
-            0.010,
-            28.0 * deg,
-            -25.0 * deg,
-        ));
-        fls.push(Flipper::new(
-            ids.fl(),
-            Deck::Upper,
-            Side::Right,
-            n_to_world(0.565, 0.425),
-            0.085,
-            0.018,
-            0.010,
-            (180.0 - 28.0) * deg,
-            (180.0 + 25.0) * deg,
+            Shape::Segment { a, b, thick: t },
+            ColliderKind::Wall,
         ));
     }
 
-    let udrain = ids.sen();
-    sens.push(Sensor::new(
-        udrain,
-        Deck::Upper,
-        Shape::Segment {
-            a: n_to_world(d0, 0.462),
-            b: n_to_world(d1, 0.462),
-            thick: 0.018,
-        },
-        SensorKind::UpperDrain { return_path },
-    ));
+    (lower, upper)
+}
 
-    (
-        DeckDef {
-            deck: Deck::Upper,
-            colliders: cols,
-            flippers: fls,
-            sensors: sens,
-            holes: Vec::new(),
-        },
-        udrain,
-    )
+/// Sealed solid island polygon on Lower Deck (e.g., behind drop/standup banks).
+pub fn seal_island(ids: &mut IdGen, cols: &mut Vec<Collider>, poly: &[(f32, f32)]) {
+    let n = poly.len();
+    for i in 0..n {
+        cols.push(seg(ids, Deck::Lower, poly[i], poly[(i + 1) % n], 0.004, ColliderKind::Wall));
+    }
 }

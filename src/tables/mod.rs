@@ -6,14 +6,14 @@ pub mod orbital_foundry;
 pub mod sauna_frost;
 pub mod shell;
 
-pub use art::{ArtSpec, InsertDef, InsertShape, LightSpec, Palette, PropDef, PropKind};
+pub use art::{ArtSpec, InsertDef, InsertShape, LightSpec, Palette, PostStyle, PropDef, PropKind};
 pub use geom3::{
     table3_to_physics, to_table3, HARBOR_DECK_BACK_Z, HARBOR_DECK_EXTRA_PITCH_DEG,
     HARBOR_DECK_EXTRA_PITCH_RAD, LOWER_DECK_Z, PITCH_RAD, UPPER_DECK_THICK, UPPER_DECK_Z,
 };
 
 use crate::physics::{
-    Collider, Deck, Flipper, Hole, PathId, Sensor, SensorId, TransitPath, Vec2, World,
+    n_to_world, Collider, Deck, Flipper, Hole, PathId, Sensor, SensorId, TransitPath, Vec2, World,
     GRAVITY_UPPER,
 };
 
@@ -82,8 +82,36 @@ pub struct DeckDef {
 #[derive(Clone, Copy, Debug)]
 pub struct MajorShotRef {
     pub sensor: SensorId,
-    /// 0 = neutral, 1 = Left, 2 = Right (used by Canyon Vault cross-shots)
+    /// 0 = neutral, 1 = Left, 2 = Right
     pub side_tag: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct ShotDef {
+    pub name: &'static str,
+    pub kind: ShotTarget,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShotTarget {
+    Sensor(SensorId),
+    AnySensor(Vec<SensorId>),
+    Collider(u32),
+    AnyCollider(Vec<u32>),
+    Hole(u32),
+    UpperFlipperHit,
+    UpperDeckEntry,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChuteMeta {
+    pub l: (f32, f32),
+    pub r: (f32, f32),
+    pub depth_ny: f32,
+    pub left_wall_id: u32,
+    pub right_wall_id: u32,
+    pub backstop_id: u32,
+    pub sensor_id: SensorId,
 }
 
 #[derive(Clone, Debug)]
@@ -96,17 +124,29 @@ pub struct TableHandles {
     pub centre_return_path: PathId,
     pub drop_targets: Vec<u32>,
     pub bumpers: Vec<u32>,
+    pub upper_bumpers: Vec<u32>,
     pub standups: Vec<u32>,
+    pub upper_standups: Vec<u32>,
+    pub slings: Vec<u32>,
     pub rollovers: Vec<SensorId>,
     pub ramp_sensors: Vec<SensorId>,
     pub spinner_sensor: Option<SensorId>,
+    pub orbit_spinner_sensor: Option<SensorId>,
     pub kickback_sensor: Option<SensorId>,
     pub diverter_sensor: Option<SensorId>,
     pub primary_hole: Option<u32>,
+    pub lower_hole: Option<u32>,
     pub drop_hole: Option<u32>,
+    pub vuk_hole: Option<u32>,
     pub shield_collider: Option<u32>,
+    pub core_collider: Option<u32>,
+    pub kiuas_toy_collider: Option<u32>,
     pub vault_door_collider: Option<u32>,
+    pub captive_collider: Option<u32>,
+    pub vari_collider: Option<u32>,
     pub cart_lane_sensor: Option<SensorId>,
+    pub beacon_sensor: Option<SensorId>,
+    pub skill_rollover_sensor: Option<SensorId>,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +158,15 @@ pub struct TableDef {
     pub brass_cabinet: bool,
     pub upper_gravity: f32,
     pub upper_extra_pitch_deg: f32,
+    pub upper_post_style: PostStyle,
+    /// Normalized `(nx, ny)` polygon footprint of this table's mini-deck.
+    pub footprint: Vec<(f32, f32)>,
+    /// Under-lane corridors `[min_nx_ny, max_nx_ny]` beneath the mini-deck.
+    pub under_lanes: Vec<((f32, f32), (f32, f32))>,
+    /// Sealed ramp mouth chutes metadata (for static verification).
+    pub chutes: Vec<ChuteMeta>,
+    /// Exhaustive list of interactive shots/toys for bot reachability verification.
+    pub shots: Vec<ShotDef>,
     pub art: ArtSpec,
     pub lower: DeckDef,
     pub upper: DeckDef,
@@ -140,17 +189,33 @@ impl TableDef {
         w.holes.extend(self.lower.holes.iter().cloned());
         w.holes.extend(self.upper.holes.iter().cloned());
         w.paths.extend(self.paths.iter().cloned());
+        w.footprint = self.footprint.iter().map(|&(nx, ny)| n_to_world(nx, ny)).collect();
+        w.under_lanes = self
+            .under_lanes
+            .iter()
+            .map(|&(mn, mx)| [n_to_world(mn.0, mn.1), n_to_world(mx.0, mx.1)])
+            .collect();
         w.finalize();
         w
     }
 
-    pub fn upper_z_at(&self, ny: f32) -> f32 {
-        if self.upper_extra_pitch_deg <= 0.001 {
-            UPPER_DECK_Z
-        } else {
-            let t = ((0.47 - ny) / (0.47 - 0.045)).clamp(0.0, 1.0);
-            UPPER_DECK_Z + t * (HARBOR_DECK_BACK_Z - UPPER_DECK_Z)
+    /// Shoelace area of `footprint` divided by playfield area (`0.865 * 1.0`).
+    pub fn footprint_area_fraction(&self) -> f32 {
+        let n = self.footprint.len();
+        if n < 3 {
+            return 0.0;
         }
+        let mut s = 0.0f32;
+        for i in 0..n {
+            let a = self.footprint[i];
+            let b = self.footprint[(i + 1) % n];
+            s += a.0 * b.1 - b.0 * a.1;
+        }
+        (0.5 * s.abs()) / 0.865
+    }
+
+    pub fn upper_z_at(&self, _ny: f32) -> f32 {
+        UPPER_DECK_Z
     }
 
     pub fn is_major_shot(&self, sensor: SensorId) -> Option<u8> {
@@ -164,7 +229,6 @@ impl TableDef {
         GRAVITY_UPPER
     }
 
-    /// Helper to locate a sensor center in physics coords.
     pub fn sensor_pos(&self, sid: SensorId) -> Option<Vec2> {
         self.lower
             .sensors
@@ -173,8 +237,7 @@ impl TableDef {
             .find(|s| s.id == sid)
             .map(|s| match s.shape {
                 crate::physics::Shape::Segment { a, b, .. } => a.lerp(b, 0.5),
-                crate::physics::Shape::Circle { c, .. } => c,
-                crate::physics::Shape::Arc { c, .. } => c,
+                crate::physics::Shape::Circle { c, .. } | crate::physics::Shape::Arc { c, .. } => c,
             })
     }
 }

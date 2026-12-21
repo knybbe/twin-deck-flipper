@@ -13,6 +13,7 @@ struct FrameUniforms {
     bg_top_exp: vec4<f32>,
     bg_bot_bloom: vec4<f32>,
     post_params: vec4<f32>,
+    accent_pad: vec4<f32>,
     light_count_pad: vec4<u32>,
     sh9: array<vec4<f32>, 9>,
     lights: array<PointLight, 16>,

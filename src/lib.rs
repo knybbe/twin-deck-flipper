@@ -74,8 +74,12 @@ mod wasm_entry {
         with_engine(|e| {
             let sfx: Vec<SfxEvent> = e.app.step_frame(dt_secs);
             if e.app.table_dirty {
-                e.gpu.load_table(&e.app.table);
+                e.gpu.load_table(&e.app.table, e.app.active_art());
                 e.app.table_dirty = false;
+                e.app.lower_art_dirty = false;
+            } else if e.app.lower_art_dirty {
+                e.gpu.update_lower_art(&e.app.table, e.app.active_art());
+                e.app.lower_art_dirty = false;
             }
             if e.app.env_dirty {
                 e.gpu.update_envmap(&e.app.env_cache);
@@ -253,6 +257,32 @@ mod wasm_entry {
     #[wasm_bindgen]
     pub fn tdf_get_state() -> String {
         with_engine(|e| e.app.debug_state_json()).unwrap_or_else(|| "{}".to_string())
+    }
+
+    #[wasm_bindgen]
+    pub fn tdf_set_playfield_art(
+        table_idx: u32,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), JsValue> {
+        // Trust-boundary validation (§3.1)
+        if table_idx >= 4 {
+            return Err(JsValue::from_str("invalid table_idx"));
+        }
+        if !(16..=2048).contains(&width) || !(16..=4096).contains(&height) {
+            return Err(JsValue::from_str("invalid art dimensions"));
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|p| p.checked_mul(4))
+            .ok_or_else(|| JsValue::from_str("dimension overflow"))?;
+        if rgba.len() != expected {
+            return Err(JsValue::from_str("rgba byte length mismatch"));
+        }
+        let bytes = rgba.to_vec();
+        with_engine(|e| e.app.set_playfield_art(table_idx as usize, width, height, bytes));
+        Ok(())
     }
 
     #[wasm_bindgen]

@@ -3,17 +3,77 @@ use crate::game::{FxEvent, FxKind, MultiballState, PlayerProgress, ScoringState,
 use crate::physics::{ColliderKind, Deck, PhysCmd, PhysEvent};
 use crate::tables::TableDef;
 
+const ISLAND_LABELS: [&str; 6] = [
+    "ISLAND 1 · CAPTIVE BALL",
+    "ISLAND 2 · BELL TOWER",
+    "ISLAND 3 · 5-BANK DROPS",
+    "ISLAND 4 · TIDE TARGETS",
+    "ISLAND 5 · RIGHT ORBIT",
+    "ISLAND 6 · HARBOR RAMP",
+];
+
+pub fn objective(prog: &PlayerProgress) -> String {
+    if prog.extra_ball_lit {
+        "BELL TOWER FOR EXTRA BALL".to_string()
+    } else {
+        ISLAND_LABELS[(prog.island_idx as usize).min(5)].to_string()
+    }
+}
+
+fn advance_island(prog: &mut PlayerProgress, scoring: &ScoringState, out: &mut RuleOut) {
+    let n = (prog.island_idx + 1) as u64;
+    out.score += scoring.award(100_000 * n);
+    prog.islands_lit_count_bonus += 1;
+    prog.island_sub_hits = 0;
+    prog.island_idx = (prog.island_idx + 1) % 6;
+    out.callout = Some((ISLAND_LABELS[prog.island_idx as usize].to_string(), 3, 1.9));
+    out.sfx.push(SfxEvent::center(SfxKind::BellToll));
+}
+
 pub fn handle_event(
     table: &TableDef,
     ev: &PhysEvent,
     prog: &mut PlayerProgress,
     scoring: &mut ScoringState,
-    mb: &mut MultiballState,
+    _mb: &mut MultiballState,
     fx_id: &mut u32,
 ) -> RuleOut {
     let mut out = RuleOut::default();
     match *ev {
         PhysEvent::Hit { collider, pos, deck, .. } => {
+            if Some(collider) == table.handles.captive_collider {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(10_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 1.0));
+                if prog.island_idx == 0 {
+                    prog.island_sub_hits += 1;
+                    if prog.island_sub_hits >= 2 {
+                        advance_island(prog, scoring, &mut out);
+                    }
+                }
+                return out;
+            }
+            if let Some(ti) = table.handles.standups.iter().position(|&c| c == collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(4_000);
+                if ti < 2 {
+                    prog.tide_hit[ti] = true;
+                }
+                out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 0.9));
+                if prog.island_idx == 3 {
+                    prog.island_sub_hits += 1;
+                    if prog.island_sub_hits >= 2 {
+                        advance_island(prog, scoring, &mut out);
+                    }
+                }
+                return out;
+            }
+            if table.handles.upper_standups.contains(&collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(15_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 1.0));
+                return out;
+            }
             let Some(col) = table
                 .lower
                 .colliders
@@ -25,7 +85,7 @@ pub fn handle_event(
             };
             match col.kind {
                 ColliderKind::DropTarget { idx, .. } => {
-                    let i = (idx as usize).min(3);
+                    let i = (idx as usize).min(4);
                     if !prog.lighthouse_down[i] {
                         prog.lighthouse_down[i] = true;
                         scoring.targets_hit += 1;
@@ -34,29 +94,19 @@ pub fn handle_event(
                         out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeMid, pos.x, 1.0));
                         if prog.lighthouse_down.iter().all(|&d| d) {
                             prog.lighthouse_completions += 1;
-                            prog.lighthouse_reset_timer = 1.5;
-                            prog.kickback_lit = true;
-                            prog.ferry_lift_timer = 10.0;
+                            prog.lighthouse_reset_timer = 1.6;
                             out.score += scoring.award(30_000);
-                            out.advance_mult = true;
-                            if let Some(kb) = table.handles.kickback_sensor {
-                                out.cmds.push(PhysCmd::SetKickback { sensor: kb, armed: true });
-                            }
-                            if let Some(dv) = table.handles.diverter_sensor {
-                                out.cmds.push(PhysCmd::SetDiverter { sensor: dv, open: true });
-                            }
-                            if prog.lighthouse_completions == 2 && !prog.extra_ball_awarded_this_ball {
-                                prog.extra_ball_lit = true;
-                                out.banner = Some("EXTRA BALL LIT".to_string());
+                            if prog.island_idx == 2 {
+                                advance_island(prog, scoring, &mut out);
                             } else {
-                                out.banner = Some("FERRY LIFT OPEN".to_string());
+                                out.callout = Some(("5-BANK COMPLETE".to_string(), 3, 1.6));
+                                out.sfx.push(SfxEvent::center(SfxKind::BellToll));
                             }
-                            out.sfx.push(SfxEvent::center(SfxKind::BellToll));
                         }
                     }
                 }
                 ColliderKind::Bumper => {
-                    out.score += scoring.award(1_500);
+                    out.score += scoring.award(10_000);
                     scoring.targets_hit += 1;
                     out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeMid, pos.x, 1.0));
                     *fx_id += 1;
@@ -77,85 +127,75 @@ pub fn handle_event(
                 _ => {}
             }
         }
-        PhysEvent::KickbackFired { pos, .. } => {
-            prog.kickback_lit = false;
-            out.score += scoring.award(10_000);
-            out.banner = Some("KICKBACK".to_string());
-            out.sfx.push(SfxEvent::at_nx(SfxKind::Kickback, pos.x, 1.0));
+        PhysEvent::Spin { ticks, pos, .. } => {
+            out.score += scoring.award(500 * ticks as u64);
+            out.sfx.push(SfxEvent::at_nx(SfxKind::SpinnerTick, pos.x, 0.8));
         }
         PhysEvent::SensorEnter { sensor, pos, .. } => {
-            if table.handles.ramp_sensors.contains(&sensor) {
-                scoring.ramps_orbits += 1;
-                if mb.active {
-                    out.score += scoring.award(150_000);
-                    out.banner = Some("FERRY JACKPOT".to_string());
-                    out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
-                } else {
-                    prog.harbor_ramps += 1;
-                    out.score += scoring.award(25_000);
-                    if prog.harbor_ramps.is_multiple_of(2) {
-                        prog.lock_lit = true;
-                        out.banner = Some("FERRY LOCK LIT".to_string());
-                    }
-                    out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 1.0));
+            if Some(sensor) == table.handles.beacon_sensor {
+                out.score += scoring.award(15_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BellToll, pos.x, 0.9));
+                if prog.island_idx >= 5
+                    && prog.lighthouse_down.iter().all(|&d| d)
+                    && !prog.extra_ball_awarded_this_ball
+                {
+                    prog.extra_ball_lit = true;
+                    out.callout = Some(("EXTRA BALL LIT".to_string(), 7, 2.0));
                 }
-            } else if Some(sensor) == table.handles.diverter_sensor {
+            } else if table.handles.ramp_sensors.contains(&sensor) {
                 scoring.ramps_orbits += 1;
-                out.score += scoring.award(20_000);
-                out.banner = Some("FERRY LIFT".to_string());
-                out.sfx.push(SfxEvent::at_nx(SfxKind::BellToll, pos.x, 1.0));
+                prog.harbor_ramps += 1;
+                out.score += scoring.award(25_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 1.0));
+                if prog.island_idx == 5 {
+                    advance_island(prog, scoring, &mut out);
+                }
             } else if let Some(ii) = table.handles.rollovers.iter().position(|&s| s == sensor) {
-                if ii < 5 {
-                    if !prog.islands_lit[ii] {
-                        prog.islands_lit[ii] = true;
-                        prog.islands_lit_count_bonus += 1;
+                if ii < 4 {
+                    if !prog.skill_shot_done && prog.plunge_elapsed < 5.0 && prog.abcd_lit[ii] {
+                        prog.skill_shot_done = true;
+                        out.score += 400_000;
+                        out.callout = Some(("SKILL SHOT 400K".to_string(), 5, 2.0));
+                        out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
                     }
+                    prog.abcd_lit[ii] = true;
                     out.score += scoring.award(4_000);
                     out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeMid, pos.x, 0.9));
-                    if prog.islands_lit.iter().all(|&b| b) {
-                        prog.islands_lit = [false; 5];
-                        prog.island_completions += 1;
-                        out.banner = Some("ARCHIPELAGO JACKPOT LIT".to_string());
+                    if prog.abcd_lit.iter().all(|&b| b) {
+                        prog.abcd_lit = [false; 4];
+                        out.advance_mult = true;
+                        out.callout = Some(("BONUS X UP".to_string(), 1, 1.5));
                         out.sfx.push(SfxEvent::center(SfxKind::BellToll));
                     }
                 }
-            } else if sensor == table.handles.left_orbit_sensor || sensor == table.handles.right_orbit_sensor {
+            } else if sensor == table.handles.right_orbit_sensor {
+                scoring.ramps_orbits += 1;
+                out.score += scoring.award(12_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 0.85));
+                if prog.island_idx == 4 {
+                    prog.island_sub_hits += 1;
+                    if prog.island_sub_hits >= 3 {
+                        advance_island(prog, scoring, &mut out);
+                    }
+                }
+            } else if sensor == table.handles.left_orbit_sensor {
                 scoring.ramps_orbits += 1;
                 out.score += scoring.award(12_000);
                 out.sfx.push(SfxEvent::at_nx(SfxKind::ChimeHigh, pos.x, 0.85));
             }
         }
         PhysEvent::Captured { hole, pos, .. } if Some(hole) == table.handles.primary_hole => {
-            if mb.active {
-                out.score += scoring.award(300_000);
-                out.banner = Some("DOUBLE JACKPOT".to_string());
-                out.sfx.push(SfxEvent::center(SfxKind::SuperJackpot));
-            } else if prog.extra_ball_lit && !prog.extra_ball_awarded_this_ball {
+            if prog.extra_ball_lit && !prog.extra_ball_awarded_this_ball {
                 prog.extra_ball_lit = false;
                 prog.extra_ball_pending = true;
                 prog.extra_ball_awarded_this_ball = true;
-                out.banner = Some("EXTRA BALL".to_string());
+                out.callout = Some(("EXTRA BALL".to_string(), 7, 2.2));
                 out.sfx.push(SfxEvent::center(SfxKind::ExtraBall));
-            } else if prog.island_completions > 0 && !prog.islands_lit.iter().any(|&x| x) {
-                out.score += scoring.award(500_000 * prog.island_completions as u64);
-                out.banner = Some("ARCHIPELAGO JACKPOT".to_string());
-                out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
-            } else if prog.lock_lit {
-                prog.lock_lit = false;
-                prog.locks += 1;
-                if prog.locks >= 2 {
-                    prog.locks = 0;
-                    out.start_multiball = Some(2);
-                    out.banner = Some("FERRY MULTIBALL".to_string());
-                    out.sfx.push(SfxEvent::center(SfxKind::MultiballFanfare));
-                } else {
-                    out.score += scoring.award(25_000);
-                    out.banner = Some("FERRY LOCKED".to_string());
-                    out.sfx.push(SfxEvent::at_nx(SfxKind::BellToll, pos.x, 1.0));
-                }
+            } else if prog.island_idx == 1 {
+                advance_island(prog, scoring, &mut out);
             } else {
-                out.score += scoring.award(20_000);
-                out.sfx.push(SfxEvent::at_nx(SfxKind::BellToll, pos.x, 0.8));
+                out.score += scoring.award(25_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::BellToll, pos.x, 0.9));
             }
             *fx_id += 1;
             out.fx.push(FxEvent {
@@ -175,20 +215,11 @@ pub fn handle_event(
 
 pub fn tick_timers(table: &TableDef, prog: &mut PlayerProgress, dt: f32) -> Vec<PhysCmd> {
     let mut cmds = Vec::new();
-    if prog.ferry_lift_timer > 0.0 {
-        prog.ferry_lift_timer -= dt;
-        if prog.ferry_lift_timer <= 0.0 {
-            prog.ferry_lift_timer = 0.0;
-            if let Some(dv) = table.handles.diverter_sensor {
-                cmds.push(PhysCmd::SetDiverter { sensor: dv, open: false });
-            }
-        }
-    }
     if prog.lighthouse_reset_timer > 0.0 {
         prog.lighthouse_reset_timer -= dt;
         if prog.lighthouse_reset_timer <= 0.0 {
             prog.lighthouse_reset_timer = 0.0;
-            prog.lighthouse_down = [false; 4];
+            prog.lighthouse_down = [false; 5];
             for &cid in &table.handles.drop_targets {
                 cmds.push(PhysCmd::SetTarget { collider: cid, up: true });
             }
@@ -199,8 +230,8 @@ pub fn tick_timers(table: &TableDef, prog: &mut PlayerProgress, dt: f32) -> Vec<
 
 pub fn rotate_lanes(prog: &mut PlayerProgress, right: bool) {
     if right {
-        prog.islands_lit.rotate_right(1);
+        prog.abcd_lit.rotate_right(1);
     } else {
-        prog.islands_lit.rotate_left(1);
+        prog.abcd_lit.rotate_left(1);
     }
 }

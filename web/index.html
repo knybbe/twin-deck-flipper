@@ -27,42 +27,39 @@
   <div id="edge-left" class="nudge-edge nudge-edge-left" aria-hidden="true"></div>
   <div id="edge-right" class="nudge-edge nudge-edge-right" aria-hidden="true"></div>
 
-  <!-- Compact HUD bar (top) -->
-  <header id="hud" class="hud hidden" aria-live="polite">
-    <div class="hud-left">
-      <div class="hud-player">
-        <span id="hud-player-dot" class="player-dot" aria-hidden="true"></span>
-        <span id="hud-player-name">P1</span>
+  <!-- Compact pinball DMD strip (top) -->
+  <header id="dmd" class="dmd hidden" aria-live="polite">
+    <div class="dmd-screen">
+      <div class="dmd-row dmd-row-top">
+        <div class="dmd-meta">
+          <span id="hud-player-dot" class="player-dot" aria-hidden="true"></span>
+          <span id="hud-player-name">P1</span>
+          <span id="hud-ball-label" class="dmd-ball">BALL 1/3</span>
+          <span id="hud-mult" class="dmd-mult">1X</span>
+          <span id="hud-ball-save" class="dmd-flag dmd-flag-save hidden" title="Ball Save">SAVE</span>
+          <span id="hud-mb" class="dmd-flag dmd-flag-mb hidden">MB</span>
+          <span id="hud-overdrive" class="dmd-flag dmd-flag-od hidden">3X</span>
+        </div>
+        <div id="hud-score" class="dmd-score">0</div>
       </div>
-      <div id="hud-score" class="hud-score">0</div>
-      <div class="hud-chips">
-        <span id="hud-mult" class="chip chip-mult">1X</span>
-        <span id="hud-ball-save" class="chip chip-save hidden" title="Ball Save">SHIELD</span>
-        <span id="hud-combo" class="chip chip-combo hidden">COMBO</span>
-        <span id="hud-overdrive" class="chip chip-overdrive hidden">OVERDRIVE</span>
-        <span id="hud-multiball" class="chip chip-mb hidden">MULTIBALL</span>
-      </div>
-    </div>
-    <div class="hud-right">
-      <div class="hud-ball">
-        <span id="hud-ball-label">BALL 1/3</span>
-        <div class="tilt-pips" aria-label="Tilt meter">
+      <div class="dmd-row dmd-row-bot">
+        <span id="dmd-line" class="dmd-line" role="status" aria-live="assertive"></span>
+        <span class="tilt-pips" aria-label="Tilt meter">
           <span class="tilt-pip" id="tilt-pip-1"></span>
           <span class="tilt-pip" id="tilt-pip-2"></span>
           <span class="tilt-pip" id="tilt-pip-3"></span>
-        </div>
+        </span>
       </div>
-      <button type="button" id="btn-mute" class="icon-btn" aria-label="Toggle sound">
+    </div>
+    <div class="dmd-btns">
+      <button type="button" id="btn-mute" class="icon-btn dmd-btn" aria-label="Toggle sound">
         <span id="mute-icon" aria-hidden="true">SFX</span>
       </button>
-      <button type="button" id="btn-menu" class="icon-btn" aria-label="Open menu">
+      <button type="button" id="btn-menu" class="icon-btn dmd-btn" aria-label="Open menu">
         <span aria-hidden="true">&#9776;</span>
       </button>
     </div>
   </header>
-
-  <!-- Center floating action banner -->
-  <div id="banner" class="banner hidden" role="status" aria-live="assertive"></div>
 
   <!-- Mid-height side-nudge edge touch zones -->
   <button type="button" id="zone-nudge-l" class="nudge-zone nudge-zone-l hidden" aria-label="Nudge left"></button>
@@ -100,9 +97,9 @@
     <div class="picker-head">
       <div class="brand">
         <h1>Twin-Deck Flipper</h1>
-        <span class="preview-pill">v0.3.0 Preview</span>
+        <span class="preview-pill">v0.4.0</span>
       </div>
-      <p class="credit">Newborg Game Labs &middot; v0.3.0 Preview</p>
+      <p class="credit">Newborg Game Labs &middot; v0.4.0</p>
     </div>
 
     <div class="picker-bottom">

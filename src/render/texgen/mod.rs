@@ -1,9 +1,8 @@
-pub mod archipelago;
-pub mod canyon;
-pub mod foundry;
+pub mod lower;
 pub mod noise;
 pub mod raster;
-pub mod sauna;
+
+pub use lower::{composite_art, upper_clear_acrylic, ArtImage};
 
 use crate::tables::TableDef;
 
@@ -20,13 +19,9 @@ pub const CAB_H: usize = 256;
 pub struct TextureSet {
     pub width: usize,
     pub height: usize,
-    /// Linear-ish sRGB RGBA8 albedo (alpha used for translucent upper deck).
     pub albedo: Vec<u8>,
-    /// Tangent-space normal map RGBA8.
     pub normal: Vec<u8>,
-    /// R=AO, G=Roughness, B=Metallic, A=Clearcoat.
     pub orm: Vec<u8>,
-    /// Emissive RGBA8.
     pub emissive: Vec<u8>,
 }
 
@@ -55,7 +50,7 @@ impl TextureSet {
                 let dx = (height_buf[y * w + xp] - height_buf[y * w + xm]) * strength;
                 let dy = (height_buf[yp * w + x] - height_buf[ym * w + x]) * strength;
                 let nx = -dx;
-                let ny = dy; // UV v increases downward
+                let ny = dy;
                 let nz = 1.0f32;
                 let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
                 let idx = (y * w + x) * 4;
@@ -76,18 +71,17 @@ pub struct TableTextures {
 }
 
 pub fn generate_table_textures(table: &TableDef) -> TableTextures {
-    let (lower, upper) = match table.id {
-        crate::tables::TableId::SaunaFrost => (sauna::lower(table), sauna::upper(table)),
-        crate::tables::TableId::OrbitalFoundry => (foundry::lower(table), foundry::upper(table)),
-        crate::tables::TableId::ArchipelagoExpress => (archipelago::lower(table), archipelago::upper(table)),
-        crate::tables::TableId::CanyonVault => (canyon::lower(table), canyon::upper(table)),
-    };
+    generate_table_textures_with_art(table, None)
+}
+
+pub fn generate_table_textures_with_art(table: &TableDef, art: Option<&ArtImage>) -> TableTextures {
+    let lower = lower::composite_art(table, art);
+    let upper = lower::upper_clear_acrylic(table);
     let props = generate_props_atlas(table.art.seed);
     let cabinet = generate_cabinet_tex(table.brass_cabinet, table.art.seed);
     TableTextures { lower, upper, props, cabinet }
 }
 
-/// 512x512 2x2 props atlas: TL=stone/birch, TR=hazard chevrons, BL=wood beam, BR=lighthouse stripes
 fn generate_props_atlas(seed: u32) -> TextureSet {
     let mut ts = TextureSet::new(PROPS_W, PROPS_H);
     let mut hbuf = vec![0.5f32; PROPS_W * PROPS_H];
@@ -97,24 +91,20 @@ fn generate_props_atlas(seed: u32) -> TextureSet {
             let u = x as f32 / PROPS_W as f32;
             let v = y as f32 / PROPS_H as f32;
             let (col, ao, rough, met, cc, hv) = if u < 0.5 && v < 0.5 {
-                // River stone / birch bark speckle
                 let n = noise::fbm2(u * 26.0, v * 26.0, seed, 3);
                 let g = 0.24 + n * 0.22;
                 ([g * 1.05, g * 0.98, g * 0.92, 1.0], 0.8 + 0.2 * n, 0.82, 0.04, 0.0, n)
             } else if u >= 0.5 && v < 0.5 {
-                // Amber-and-black hazard chevrons
-                let s = ((u * 20.0 + v * 20.0).rem_euclid(2.0)) < 1.0;
+                let s = (u * 20.0 + v * 20.0).rem_euclid(2.0) < 1.0;
                 if s {
                     ([0.96, 0.68, 0.04, 1.0], 1.0, 0.34, 0.15, 0.3, 0.6)
                 } else {
                     ([0.07, 0.08, 0.09, 1.0], 0.95, 0.44, 0.12, 0.1, 0.45)
                 }
             } else if u < 0.5 && v >= 0.5 {
-                // Warm timber beam grain
                 let g = noise::fbm2(u * 6.0, v * 42.0, seed ^ 0x55AA, 3);
                 ([0.36 + g * 0.20, 0.20 + g * 0.12, 0.10 + g * 0.06, 1.0], 0.9, 0.72, 0.02, 0.1, g)
             } else {
-                // Red & cream stripes (lighthouse / awning)
                 let band = (v * 16.0).rem_euclid(2.0) < 1.0;
                 if band {
                     ([0.85, 0.20, 0.16, 1.0], 1.0, 0.28, 0.05, 0.6, 0.55)

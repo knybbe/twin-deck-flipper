@@ -1,10 +1,27 @@
 use crate::game::rules::RuleOut;
 use crate::game::{FxEvent, FxKind, MultiballState, PlayerProgress, ScoringState, SfxEvent, SfxKind};
-use crate::physics::{ColliderKind, Deck, PhysCmd, PhysEvent};
+use crate::physics::{ColliderKind, Deck, PhysCmd, PhysEvent, World};
 use crate::tables::TableDef;
+
+pub fn objective(prog: &PlayerProgress, mb: &MultiballState) -> String {
+    if mb.active {
+        "MINE-SHAFT JACKPOT · VUK SUPER".to_string()
+    } else if prog.minecart_hurry > 0.0 {
+        "MINECART KICKOUT HURRY UP".to_string()
+    } else if prog.vault_open && prog.locks >= 3 {
+        "ENTER VAULT FOR GOLD RUSH".to_string()
+    } else if prog.vault_open {
+        "MINE-SHAFT / VUK -> GOLD LOCK".to_string()
+    } else if prog.door_armed {
+        "HIT VAULT DOOR".to_string()
+    } else {
+        "HIT DYNAMITE DROPS".to_string()
+    }
+}
 
 pub fn handle_event(
     table: &TableDef,
+    world: &World,
     ev: &PhysEvent,
     prog: &mut PlayerProgress,
     scoring: &mut ScoringState,
@@ -14,6 +31,60 @@ pub fn handle_event(
     let mut out = RuleOut::default();
     match *ev {
         PhysEvent::Hit { collider, pos, deck, .. } => {
+            if Some(collider) == table.handles.vault_door_collider {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(15_000);
+                out.sfx.push(SfxEvent::center(SfxKind::VaultCrack));
+                if !prog.skill_shot_done && prog.plunge_elapsed < 4.0 {
+                    prog.skill_shot_done = true;
+                    out.score += 1_000_000;
+                    out.callout = Some(("SKILL SHOT 1M".to_string(), 5, 2.2));
+                    out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
+                }
+                if prog.door_armed && !prog.vault_open {
+                    prog.door_hits += 1;
+                    prog.vault_cracks = prog.door_hits;
+                    prog.cracks_this_ball += 1;
+                    if prog.door_hits >= 3 {
+                        prog.vault_open = true;
+                        out.cmds.push(PhysCmd::SetDoor { collider, open: true });
+                        out.callout = Some(("VAULT OPEN".to_string(), 3, 2.0));
+                        out.sfx.push(SfxEvent::center(SfxKind::VaultOpen));
+                    } else {
+                        out.callout = Some((format!("VAULT HIT {}/3", prog.door_hits), 3, 1.5));
+                    }
+                }
+                return out;
+            }
+            if Some(collider) == table.handles.vari_collider {
+                if let Some(c) = world.collider_by_id(collider) {
+                    let d = c.vari_detent;
+                    if d > prog.vari_best_detent {
+                        prog.vari_best_detent = d;
+                    }
+                    let pts = match d {
+                        1 => 25_000,
+                        2 => 50_000,
+                        3 => 100_000,
+                        4 => {
+                            prog.minecart_hurry = 18.0;
+                            out.callout = Some(("HURRY UP 250K".to_string(), 3, 1.8));
+                            150_000
+                        }
+                        _ => 10_000,
+                    };
+                    out.score += scoring.award(pts);
+                    scoring.targets_hit += 1;
+                    out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 1.0));
+                }
+                return out;
+            }
+            if table.handles.upper_standups.contains(&collider) {
+                scoring.targets_hit += 1;
+                out.score += scoring.award(15_000);
+                out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 0.9));
+                return out;
+            }
             let Some(col) = table
                 .lower
                 .colliders
@@ -24,26 +95,26 @@ pub fn handle_event(
                 return out;
             };
             match col.kind {
-                ColliderKind::Standup { tag } => {
-                    let i = (tag as usize).min(3);
-                    prog.tnt_hit[i] = true;
-                    scoring.targets_hit += 1;
-                    out.score += scoring.award(5_000);
-                    out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 1.0));
-                    if prog.tnt_hit.iter().all(|&t| t) {
-                        prog.tnt_hit = [false; 4];
-                        prog.spiral_gate_open = true;
-                        out.score += scoring.award(40_000);
-                        out.advance_mult = true;
-                        if let Some(dv) = table.handles.diverter_sensor {
-                            out.cmds.push(PhysCmd::SetDiverter { sensor: dv, open: true });
+                ColliderKind::DropTarget { idx, .. } => {
+                    let i = (idx as usize).min(2);
+                    if !prog.dynamite_down[i] {
+                        prog.dynamite_down[i] = true;
+                        scoring.targets_hit += 1;
+                        out.score += scoring.award(5_000);
+                        out.cmds.push(PhysCmd::SetTarget { collider, up: false });
+                        out.sfx.push(SfxEvent::at_nx(SfxKind::TargetHit, pos.x, 1.0));
+                        if prog.dynamite_down.iter().all(|&d| d) {
+                            prog.door_armed = true;
+                            prog.dynamite_reset_timer = 1.6;
+                            out.score += scoring.award(30_000);
+                            out.callout = Some(("VAULT DOOR ARMED".to_string(), 3, 1.8));
+                            out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
                         }
-                        out.banner = Some("SPIRAL GATE OPEN".to_string());
-                        out.sfx.push(SfxEvent::center(SfxKind::BankComplete));
                     }
                 }
-                ColliderKind::Bobbing { .. } => {
-                    out.score += scoring.award(2_500);
+                ColliderKind::Bumper => {
+                    let val = 2_000 * prog.spiral_nugget_val as u64;
+                    out.score += scoring.award(val);
                     scoring.targets_hit += 1;
                     out.sfx.push(SfxEvent::at_nx(SfxKind::BumperPop, pos.x, 1.0));
                     *fx_id += 1;
@@ -65,96 +136,71 @@ pub fn handle_event(
             }
         }
         PhysEvent::SensorEnter { sensor, pos, .. } => {
-            // Track cross-shot tags for Vault Cracks
-            let side_tag = table.is_major_shot(sensor).unwrap_or(0);
-            if side_tag != 0 && !mb.active {
-                if prog.cross_timer > 0.0 && prog.last_cross_side != 0 && prog.last_cross_side != side_tag {
-                    prog.vault_cracks = (prog.vault_cracks + 1).min(4);
-                    prog.cracks_this_ball += 1;
-                    prog.cracks_total_game += 1;
-                    out.score += scoring.award(40_000 * prog.vault_cracks as u64);
-                    if prog.cracks_total_game == 2 && !prog.extra_ball_once_game {
-                        prog.extra_ball_lit = true;
-                        out.banner = Some("EXTRA BALL AT SHAFT".to_string());
-                    }
-                    if prog.vault_cracks >= 4 && !prog.vault_open {
-                        prog.vault_open = true;
-                        if let Some(vd) = table.handles.vault_door_collider {
-                            out.cmds.push(PhysCmd::SetDoor { collider: vd, open: true });
-                        }
-                        out.banner = Some("VAULT CRACKED".to_string());
-                        out.sfx.push(SfxEvent::center(SfxKind::VaultOpen));
-                    } else {
-                        out.banner = Some(format!("VAULT CRACK {}", prog.vault_cracks));
-                        out.sfx.push(SfxEvent::center(SfxKind::VaultCrack));
-                    }
-                } else if prog.cross_timer > 0.0 && prog.last_cross_side == side_tag {
-                    // Same-side repeat resets chain
-                    prog.vault_cracks = 0;
-                }
-                prog.last_cross_side = side_tag;
-                prog.cross_timer = 7.0;
-            }
-
-            if Some(sensor) == table.handles.diverter_sensor {
+            if let Some(ri) = table.handles.ramp_sensors.iter().position(|&s| s == sensor) {
                 scoring.ramps_orbits += 1;
-                if mb.active {
-                    out.score += scoring.award(300_000);
+                if ri == 1 {
+                    // Left Spiral Wireform Orbit adds +1 nugget value
+                    prog.spiral_nugget_val += 1;
+                    out.score += scoring.award(25_000);
+                    out.callout = Some((format!("NUGGET {}X", prog.spiral_nugget_val), 1, 1.3));
+                    out.sfx.push(SfxEvent::at_nx(SfxKind::RampWhoosh, pos.x, 1.0));
+                } else if mb.active {
+                    out.score += scoring.award(500_000);
                     mb.jackpots_scored += 1;
-                    if mb.jackpots_scored >= 4 {
-                        mb.super_lit = true;
-                    }
-                    out.banner = Some("GOLD JACKPOT".to_string());
+                    mb.super_lit = true;
+                    out.callout = Some(("JACKPOT 500K".to_string(), 5, 1.8));
                     out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
                 } else {
                     out.score += scoring.award(30_000);
-                    prog.spiral_gate_open = false;
-                    if !mb.active {
-                        out.cmds.push(PhysCmd::SetDiverter { sensor, open: false });
-                    }
                     out.sfx.push(SfxEvent::at_nx(SfxKind::RampWhoosh, pos.x, 1.0));
                 }
-            } else if table.handles.ramp_sensors.contains(&sensor) {
-                scoring.ramps_orbits += 1;
-                if mb.active {
-                    out.score += scoring.award(300_000);
-                    mb.jackpots_scored += 1;
-                    if mb.jackpots_scored >= 4 {
-                        mb.super_lit = true;
-                    }
-                    out.banner = Some("SHAFT JACKPOT".to_string());
-                    out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
-                } else {
-                    out.score += scoring.award(25_000);
-                    out.sfx.push(SfxEvent::at_nx(SfxKind::RampWhoosh, pos.x, 1.0));
-                }
-            } else if Some(sensor) == table.handles.cart_lane_sensor {
-                prog.cart_anim = 1.0;
-                out.score += scoring.award(15_000);
-                out.sfx.push(SfxEvent::at_nx(SfxKind::Rollover, pos.x, 1.0));
-            } else if sensor == table.handles.left_orbit_sensor || sensor == table.handles.right_orbit_sensor {
+            } else if sensor == table.handles.right_orbit_sensor {
                 scoring.ramps_orbits += 1;
                 out.score += scoring.award(15_000);
                 out.sfx.push(SfxEvent::at_nx(SfxKind::Rollover, pos.x, 0.85));
             }
         }
         PhysEvent::Captured { hole, pos, .. } => {
-            if Some(hole) == table.handles.primary_hole {
-                if mb.active && mb.super_lit {
-                    out.score += scoring.award(2_000_000);
-                    mb.super_lit = false;
-                    mb.jackpots_scored = 0;
-                    out.banner = Some("MOTHER LODE".to_string());
+            if Some(hole) == table.handles.vuk_hole {
+                if mb.active {
+                    out.score += scoring.award(1_500_000);
+                    out.callout = Some(("SUPER JACKPOT".to_string(), 5, 2.2));
                     out.sfx.push(SfxEvent::center(SfxKind::SuperJackpot));
-                } else if prog.vault_open && !mb.active {
+                } else if prog.locks >= 3 {
+                    prog.locks = 0;
                     out.start_multiball = Some(4);
-                    if let Some(dv) = table.handles.diverter_sensor {
-                        out.cmds.push(PhysCmd::SetDiverter { sensor: dv, open: true });
-                    }
-                    out.banner = Some("GOLD RUSH".to_string());
+                    out.callout = Some(("GOLD RUSH".to_string(), 7, 2.5));
                     out.sfx.push(SfxEvent::center(SfxKind::MultiballFanfare));
                 } else {
+                    out.score += scoring.award(40_000);
+                    out.sfx.push(SfxEvent::at_nx(SfxKind::VaultOpen, pos.x, 0.9));
+                }
+            } else if Some(hole) == table.handles.lower_hole {
+                if prog.minecart_hurry > 0.0 {
+                    prog.minecart_hurry = 0.0;
+                    out.score += scoring.award(250_000);
+                    out.callout = Some(("MINECART 250K".to_string(), 5, 1.8));
+                    out.sfx.push(SfxEvent::center(SfxKind::Jackpot));
+                } else {
                     out.score += scoring.award(20_000);
+                    out.sfx.push(SfxEvent::at_nx(SfxKind::LockChime, pos.x, 0.9));
+                }
+            } else if Some(hole) == table.handles.primary_hole {
+                if !mb.active {
+                    prog.locks = (prog.locks + 1).min(3);
+                    out.score += scoring.award(35_000);
+                    out.callout = Some((
+                        if prog.locks >= 3 {
+                            "SHOOT VAULT FOR GOLD RUSH".to_string()
+                        } else {
+                            "BALL LOCKED".to_string()
+                        },
+                        3,
+                        1.8,
+                    ));
+                    out.sfx.push(SfxEvent::at_nx(SfxKind::LockChime, pos.x, 1.0));
+                } else {
+                    out.score += scoring.award(100_000);
                 }
                 *fx_id += 1;
                 out.fx.push(FxEvent {
@@ -163,16 +209,9 @@ pub fn handle_event(
                     ny: pos.y * 0.5,
                     deck: Deck::Upper,
                     color: [1.0, 0.83, 0.30],
-                    intensity: 2.4,
+                    intensity: 2.2,
                     id: *fx_id,
                 });
-            } else if Some(hole) == table.handles.drop_hole && prog.extra_ball_lit && !prog.extra_ball_once_game {
-                prog.extra_ball_lit = false;
-                prog.extra_ball_once_game = true;
-                prog.extra_ball_pending = true;
-                prog.extra_ball_awarded_this_ball = true;
-                out.banner = Some("EXTRA BALL".to_string());
-                out.sfx.push(SfxEvent::center(SfxKind::ExtraBall));
             }
         }
         _ => {}
@@ -180,15 +219,20 @@ pub fn handle_event(
     out
 }
 
-pub fn tick_timers(prog: &mut PlayerProgress, dt: f32) {
-    if prog.cross_timer > 0.0 {
-        prog.cross_timer = (prog.cross_timer - dt).max(0.0);
-        if prog.cross_timer == 0.0 {
-            prog.vault_cracks = 0;
-            prog.last_cross_side = 0;
+pub fn tick_timers(table: &TableDef, prog: &mut PlayerProgress, dt: f32) -> Vec<PhysCmd> {
+    let mut cmds = Vec::new();
+    if prog.minecart_hurry > 0.0 {
+        prog.minecart_hurry = (prog.minecart_hurry - dt).max(0.0);
+    }
+    if prog.dynamite_reset_timer > 0.0 {
+        prog.dynamite_reset_timer -= dt;
+        if prog.dynamite_reset_timer <= 0.0 {
+            prog.dynamite_reset_timer = 0.0;
+            prog.dynamite_down = [false; 3];
+            for &cid in &table.handles.drop_targets {
+                cmds.push(PhysCmd::SetTarget { collider: cid, up: true });
+            }
         }
     }
-    if prog.cart_anim > 0.0 {
-        prog.cart_anim = (prog.cart_anim - dt * 0.85).max(0.0);
-    }
+    cmds
 }

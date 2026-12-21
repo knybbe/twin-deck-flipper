@@ -4,6 +4,37 @@ import { HudView } from './hud.js';
 import { bindControls } from './controls.js';
 import { initMenus } from './menus.js';
 
+const ART_SLUGS = ['sauna-frost', 'orbital-foundry', 'archipelago-express', 'canyon-vault'];
+const artSent = new Set();
+const artInFlight = new Map();
+
+function loadPlayfieldArt(slug) {
+  const idx = ART_SLUGS.indexOf(slug);
+  if (idx < 0 || artSent.has(idx)) return Promise.resolve();
+  if (artInFlight.has(idx)) return artInFlight.get(idx);
+  const p = (async () => {
+    try {
+      const img = new Image();
+      img.src = `assets/playfields/${ART_SLUGS[idx]}.webp`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const { data } = ctx.getImageData(0, 0, c.width, c.height);
+      wasm.tdf_set_playfield_art(idx, c.width, c.height, new Uint8Array(data.buffer));
+      artSent.add(idx);
+    } catch (_) {
+      // Procedural fallback remains active; never log console.error
+    } finally {
+      artInFlight.delete(idx);
+    }
+  })();
+  artInFlight.set(idx, p);
+  return p;
+}
+
 function showFatal(msg) {
   const el = document.getElementById('fatal-overlay');
   const txt = document.getElementById('fatal-msg');
@@ -34,8 +65,6 @@ async function boot() {
 
   await init();
 
-  // Probe WebGPU adapter BEFORE creating a canvas context so falling back to WebGL2
-  // never locks the canvas to an unusable WebGPU context.
   let preferWebGpu = false;
   if (params.get('backend') !== 'webgl2' && navigator.gpu) {
     try {
@@ -58,16 +87,28 @@ async function boot() {
       throw err;
     }
   }
+
+  // Lazy-load playfield art immediately after WASM init
+  loadPlayfieldArt(currentSlug);
+
   const audio = new PinballAudio();
+  audio.setTable(currentSlug);
   const hud = new HudView();
   let controls = null;
   const menus = initMenus({
     wasm,
     audio,
     getCurrentSlug: () => currentSlug,
-    setCurrentSlug: (s) => { currentSlug = s; },
+    setCurrentSlug: (s) => {
+      currentSlug = s;
+      audio.setTable(s);
+      loadPlayfieldArt(s);
+    },
     getBackend: () => backend,
-    onRestart: (p) => wasm.tdf_start_game(p),
+    onRestart: (p) => {
+      loadPlayfieldArt(currentSlug);
+      wasm.tdf_start_game(p);
+    },
     onBeforePause: () => {
       if (controls) controls.releaseAllHeld();
     },
@@ -104,10 +145,16 @@ async function boot() {
   window.__tdf = {
     setTable(slug) {
       currentSlug = slug;
+      audio.setTable(slug);
       wasm.tdf_set_table(slug);
+      loadPlayfieldArt(slug);
       menus.renderCards();
     },
+    waitArt(slug) {
+      return loadPlayfieldArt(slug || currentSlug);
+    },
     startGame(players = 1) {
+      loadPlayfieldArt(currentSlug);
       wasm.tdf_start_game(players);
     },
     launchBall(power = 0.85) {

@@ -30,39 +30,22 @@ pub struct RenderTheme {
 }
 
 impl RenderTheme {
+    /// Both light and dark HUD themes keep the arcade room moody and dark (§3.2).
     pub fn from_dark(is_dark: bool) -> Self {
-        if is_dark {
-            Self {
-                is_dark: true,
-                exposure: 1.12,
-                bloom_strength: 0.24,
-                bloom_threshold: 1.65,
-                bg_top: [0.016, 0.022, 0.044],
-                bg_bottom: [0.005, 0.008, 0.016],
-                key_color: [1.0, 0.96, 0.91],
-                key_intensity: 3.80,
-                fill_color: [0.38, 0.56, 0.96],
-                fill_intensity: 0.48,
-                ambient_gi: 0.42,
-                env_intensity: 0.85,
-                shadow_bias: 0.0020,
-            }
-        } else {
-            Self {
-                is_dark: false,
-                exposure: 1.00,
-                bloom_strength: 0.18,
-                bloom_threshold: 1.85,
-                bg_top: [0.64, 0.70, 0.78],
-                bg_bottom: [0.42, 0.48, 0.58],
-                key_color: [1.0, 0.97, 0.92],
-                key_intensity: 3.85,
-                fill_color: [0.62, 0.76, 1.0],
-                fill_intensity: 0.55,
-                ambient_gi: 0.50,
-                env_intensity: 0.76,
-                shadow_bias: 0.0020,
-            }
+        Self {
+            is_dark,
+            exposure: if is_dark { 1.14 } else { 1.10 },
+            bloom_strength: if is_dark { 0.26 } else { 0.22 },
+            bloom_threshold: if is_dark { 1.55 } else { 1.65 },
+            bg_top: [0.014, 0.018, 0.032],
+            bg_bottom: [0.005, 0.007, 0.013],
+            key_color: [1.0, 0.96, 0.90],
+            key_intensity: 3.90,
+            fill_color: [0.36, 0.54, 0.94],
+            fill_intensity: 0.46,
+            ambient_gi: 0.44,
+            env_intensity: 0.90,
+            shadow_bias: 0.0020,
         }
     }
 }

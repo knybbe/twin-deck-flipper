@@ -14,6 +14,13 @@ pub struct Palette {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostStyle {
+    FrostedAcrylic,
+    HexChrome,
+    Brass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertShape {
     Circle,
     ArrowUp,
@@ -53,8 +60,11 @@ pub struct LightSpec {
 pub enum PropKind {
     // Sauna & Frost
     KiuasBumper,
+    KiuasBashToy,
     BirchDropTarget,
+    IcicleStandup,
     IceHoleCup,
+    IceBathSaucer,
     LeafRollover,
     NeonTubeLeft,
     NeonTubeRight,
@@ -65,21 +75,30 @@ pub enum PropKind {
     ArmorShield,
     HazardStandup,
     VentHoleCup,
+    OverdriveScoop,
     // Archipelago Express
     LighthouseTarget,
     BuoyBumper,
+    ChimeBumper,
     BellTowerScoop,
     IslandGate,
-    FerryLiftCage,
+    CaptiveBallToy,
     KickbackPost,
     // Canyon Vault
     GoldNuggetBumper,
     VaultWheelDoor,
-    DynamiteStandup,
+    DynamiteDropTarget,
+    AssayStandup,
     MineCartArch,
     MineLantern,
-    MiniMineCart,
+    VariTargetToy,
     VaultScoopCup,
+    MinecartKickout,
+    VaultVukPocket,
+    // Shared spinner blade
+    SpinnerBlade,
+    // Shared mounting screw plastic plate indicator
+    PlasticDeckTrim,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,11 +133,10 @@ pub fn hex_rgb(hex: u32) -> [f32; 3] {
     let r = ((hex >> 16) & 0xff) as f32 / 255.0;
     let g = ((hex >> 8) & 0xff) as f32 / 255.0;
     let b = (hex & 0xff) as f32 / 255.0;
-    // Approximate sRGB -> linear
     [r.powf(2.2), g.powf(2.2), b.powf(2.2)]
 }
 
-/// Shared insert IDs present on every table.
+/// Shared insert IDs present on every table (1..=19).
 pub const INSERT_SHOOT_AGAIN: u8 = 1;
 pub const INSERT_MULT_2X: u8 = 2;
 pub const INSERT_MULT_3X: u8 = 3;
@@ -132,6 +150,13 @@ pub const INSERT_JACKPOT_L: u8 = 10;
 pub const INSERT_JACKPOT_R: u8 = 11;
 pub const INSERT_SUPER_JACKPOT: u8 = 12;
 pub const INSERT_EXTRA_BALL: u8 = 13;
+/// Guiding arrow inserts in front of major shots (14..=19).
+pub const INSERT_ARROW_L_ORBIT: u8 = 14;
+pub const INSERT_ARROW_R_ORBIT: u8 = 15;
+pub const INSERT_ARROW_RAMP_1: u8 = 16;
+pub const INSERT_ARROW_RAMP_2: u8 = 17;
+pub const INSERT_ARROW_SCOOP: u8 = 18;
+pub const INSERT_ARROW_HERO: u8 = 19;
 
 pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
     vec![
@@ -150,7 +175,7 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             deck: Deck::Lower,
             nx: 0.33,
             ny: 0.812,
-            radius: 0.022,
+            radius: 0.021,
             rot: -0.25,
             shape: InsertShape::Shield,
             color: [1.0, 0.78, 0.25],
@@ -160,7 +185,7 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             deck: Deck::Lower,
             nx: 0.39,
             ny: 0.794,
-            radius: 0.022,
+            radius: 0.021,
             rot: -0.12,
             shape: InsertShape::Shield,
             color: [1.0, 0.56, 0.18],
@@ -170,7 +195,7 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             deck: Deck::Lower,
             nx: 0.45,
             ny: 0.786,
-            radius: 0.024,
+            radius: 0.023,
             rot: 0.0,
             shape: InsertShape::Shield,
             color: accent,
@@ -180,7 +205,7 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             deck: Deck::Lower,
             nx: 0.51,
             ny: 0.794,
-            radius: 0.022,
+            radius: 0.021,
             rot: 0.12,
             shape: InsertShape::Shield,
             color: [0.35, 0.92, 1.0],
@@ -190,7 +215,7 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             deck: Deck::Lower,
             nx: 0.57,
             ny: 0.812,
-            radius: 0.022,
+            radius: 0.021,
             rot: 0.25,
             shape: InsertShape::Shield,
             color: [1.0, 0.92, 0.45],
@@ -199,8 +224,8 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             id: INSERT_LOCK_1,
             deck: Deck::Lower,
             nx: 0.40,
-            ny: 0.725,
-            radius: 0.020,
+            ny: 0.735,
+            radius: 0.019,
             rot: 0.0,
             shape: InsertShape::Diamond,
             color: accent,
@@ -209,8 +234,8 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             id: INSERT_LOCK_2,
             deck: Deck::Lower,
             nx: 0.45,
-            ny: 0.715,
-            radius: 0.020,
+            ny: 0.725,
+            radius: 0.019,
             rot: 0.0,
             shape: InsertShape::Diamond,
             color: accent,
@@ -219,47 +244,17 @@ pub fn shared_inserts(accent: [f32; 3], warm: [f32; 3]) -> Vec<InsertDef> {
             id: INSERT_LOCK_3,
             deck: Deck::Lower,
             nx: 0.50,
-            ny: 0.725,
-            radius: 0.020,
+            ny: 0.735,
+            radius: 0.019,
             rot: 0.0,
             shape: InsertShape::Diamond,
             color: warm,
         },
         InsertDef {
-            id: INSERT_JACKPOT_L,
-            deck: Deck::Lower,
-            nx: 0.215,
-            ny: 0.535,
-            radius: 0.026,
-            rot: 0.0,
-            shape: InsertShape::ArrowUp,
-            color: warm,
-        },
-        InsertDef {
-            id: INSERT_JACKPOT_R,
-            deck: Deck::Lower,
-            nx: 0.685,
-            ny: 0.535,
-            radius: 0.026,
-            rot: 0.0,
-            shape: InsertShape::ArrowUp,
-            color: warm,
-        },
-        InsertDef {
-            id: INSERT_SUPER_JACKPOT,
-            deck: Deck::Upper,
-            nx: 0.45,
-            ny: 0.285,
-            radius: 0.032,
-            rot: 0.0,
-            shape: InsertShape::Star,
-            color: [1.0, 0.85, 0.25],
-        },
-        InsertDef {
             id: INSERT_EXTRA_BALL,
             deck: Deck::Lower,
             nx: 0.45,
-            ny: 0.675,
+            ny: 0.680,
             radius: 0.022,
             rot: 0.0,
             shape: InsertShape::Circle,

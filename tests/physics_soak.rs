@@ -22,7 +22,7 @@ fn physics_soak_all_four_tables() {
                 world.step(&[], &mut evs);
                 evs.clear();
             }
-            assert_eq!(world.watchdog_kicks, 0, "{} idle plunger ball triggered watchdog!", id.slug());
+            assert_eq!(world.stats.watchdog_kicks, 0, "{} idle plunger ball triggered watchdog!", id.slug());
         }
 
         // 1. 50 plunges evenly spaced across [0.20, 1.00]
@@ -82,12 +82,12 @@ fn physics_soak_all_four_tables() {
             if drained && exited_lane {
                 cleared_top = true;
             }
-            if exited_lane && cleared_top && world.watchdog_kicks == 0 {
+            if exited_lane && cleared_top && world.stats.watchdog_kicks == 0 {
                 plunges_ok += 1;
             } else {
                 failures.push(format!(
                     "#{i}(p={p:.3},exit={exited_lane},clear={cleared_top},wd={},pos={:?})",
-                    world.watchdog_kicks,
+                    world.stats.watchdog_kicks,
                     world.balls.first().map(|b| (b.pos.x, b.pos.y * 0.5, b.vel.x, b.vel.y))
                 ));
             }
@@ -139,15 +139,10 @@ fn physics_soak_all_four_tables() {
             if tick == 120 && !seen_lower_to_upper && !shot_ramp_done {
                 shot_ramp_done = true;
                 let ramp_nx = match id {
-                    TableId::SaunaFrost => {
-                        if let Some(&rs) = table.handles.ramp_sensors.first() {
-                            world.apply_cmd(PhysCmd::SetGate { sensor: rs, open: true }, &mut events);
-                        }
-                        0.215
-                    }
-                    TableId::OrbitalFoundry => 0.205,
-                    TableId::ArchipelagoExpress => 0.235,
-                    TableId::CanyonVault => 0.660,
+                    TableId::SaunaFrost => 0.410,
+                    TableId::OrbitalFoundry => 0.290,
+                    TableId::ArchipelagoExpress => 0.710,
+                    TableId::CanyonVault => 0.670,
                 };
                 world.spawn_ball(SpawnPoint::Pos {
                     deck: Deck::Lower,
@@ -179,15 +174,15 @@ fn physics_soak_all_four_tables() {
                 game.ball_save.reset();
             }
 
-            let prev_wd = world.watchdog_kicks;
+            let prev_wd = world.stats.watchdog_kicks;
             let cmds = game.pre_tick(&input, &table, &world);
             world.step(&cmds, &mut events);
-            if world.watchdog_kicks > prev_wd && world.watchdog_kicks <= 8 {
+            if world.stats.watchdog_kicks > prev_wd && world.stats.watchdog_kicks <= 8 {
                 for b in &world.balls {
                     eprintln!(
                         "  WD {} #{} tick={tick} id={} mode={:?} x={:.3} ny={:.3} vel=({:.2},{:.2})",
                         id.slug(),
-                        world.watchdog_kicks,
+                        world.stats.watchdog_kicks,
                         b.id,
                         b.mode,
                         b.pos.x,
@@ -271,7 +266,7 @@ fn physics_soak_all_four_tables() {
             id.slug(),
             plunges_ok,
             PLUNGE_COUNT,
-            world.watchdog_kicks,
+            world.stats.watchdog_kicks,
             max_stall_secs,
             seen_lower,
             seen_upper,
@@ -280,7 +275,7 @@ fn physics_soak_all_four_tables() {
             score
         );
 
-        assert_eq!(world.watchdog_kicks, 0, "{} triggered watchdog {} times during 60s soak!", id.slug(), world.watchdog_kicks);
+        assert_eq!(world.stats.watchdog_kicks, 0, "{} triggered watchdog {} times during 60s soak!", id.slug(), world.stats.watchdog_kicks);
         assert!(max_stall_secs < 1.2, "{} had a stalled ball ({:.2}s)!", id.slug(), max_stall_secs);
         assert!(seen_lower, "{} never saw ball on Lower deck!", id.slug());
         assert!(seen_upper, "{} never saw ball on Upper deck!", id.slug());

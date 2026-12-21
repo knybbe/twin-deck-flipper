@@ -33,6 +33,8 @@ pub struct Ball {
     pub last_sensor: Option<u32>,
     pub watchdog_anchor: Vec2,
     pub watchdog_timer: f32,
+    pub cradled: bool,
+    pub cradle_counted: bool,
 }
 
 impl Ball {
@@ -47,6 +49,8 @@ impl Ball {
             last_sensor: None,
             watchdog_anchor: pos,
             watchdog_timer: 0.0,
+            cradled: false,
+            cradle_counted: false,
         }
     }
 

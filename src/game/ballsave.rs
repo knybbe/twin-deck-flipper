@@ -5,9 +5,9 @@ pub struct BallSave {
 }
 
 impl BallSave {
-    pub const LAUNCH_SECS: f32 = 8.0;
+    pub const LAUNCH_SECS: f32 = crate::physics::BALL_SAVE_SECS;
     pub const MULTIBALL_SECS: f32 = 10.0;
-    pub const BLINK_SECS: f32 = 2.0;
+    pub const BLINK_SECS: f32 = 2.5;
 
     pub fn reset(&mut self) {
         self.remaining = 0.0;

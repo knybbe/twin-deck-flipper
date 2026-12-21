@@ -28,13 +28,15 @@ impl Grid {
         }
     }
 
+    /// Rebuilds the spatial grid for static colliders on `deck`, padded by `BALL_R + 0.01`.
     pub fn rebuild(&mut self, colliders: &[Collider], deck: crate::physics::Deck) {
         self.clear();
+        let pad = BALL_R + 0.01;
         for (idx, col) in colliders.iter().enumerate() {
-            if col.deck != deck {
+            if col.deck != deck || col.is_dynamic() {
                 continue;
             }
-            let (mn, mx) = col.aabb(BALL_R);
+            let (mn, mx) = col.aabb(pad);
             let (x0, y0) = cell_coords(mn);
             let (x1, y1) = cell_coords(mx);
             for cy in y0..=y1 {
@@ -45,10 +47,32 @@ impl Grid {
         }
     }
 
-    pub fn query(&self, pos: Vec2, out: &mut Vec<usize>) {
+    /// Walks every cell overlapping `AABB(a, b) ± pad`, deduplicating via `stamps`/`stamp_id` with no cap.
+    pub fn query_swept(
+        &self,
+        a: Vec2,
+        b: Vec2,
+        pad: f32,
+        stamps: &mut [u32],
+        stamp_id: u32,
+        out: &mut Vec<usize>,
+    ) {
         out.clear();
-        let (cx, cy) = cell_coords(pos);
-        out.extend_from_slice(&self.cells[cy * COLS + cx]);
+        let mn = Vec2::new(a.x.min(b.x) - pad, a.y.min(b.y) - pad);
+        let mx = Vec2::new(a.x.max(b.x) + pad, a.y.max(b.y) + pad);
+        let (x0, y0) = cell_coords(mn);
+        let (x1, y1) = cell_coords(mx);
+        for cy in y0..=y1 {
+            let row = cy * COLS;
+            for cx in x0..=x1 {
+                for &idx in &self.cells[row + cx] {
+                    if stamps[idx] != stamp_id {
+                        stamps[idx] = stamp_id;
+                        out.push(idx);
+                    }
+                }
+            }
+        }
     }
 }
 

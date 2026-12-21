@@ -19,4 +19,4 @@ pub use sensors::{Hole, HoleId, Sensor, SensorId, SensorKind};
 pub use shapes::{Collider, ColliderId, ColliderKind, Shape};
 pub use transit::{PathId, PathStyle, TransitPath};
 pub use vec2::Vec2;
-pub use world::World;
+pub use world::{inside_outer_hull, point_in_poly, PhysStats, World};

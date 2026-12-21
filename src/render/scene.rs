@@ -1,12 +1,12 @@
 use crate::game::{Game, TiltLevel};
-use crate::physics::{Deck, SensorKind, World};
+use crate::physics::{ColliderKind, Deck, SensorKind, World, BALL_R};
 use crate::render::camera::{table_rotation_mat, table_to_world, Camera};
 use crate::render::lights::{LightRig, PointLight, MAX_POINT_LIGHTS};
 use crate::render::particles::ParticleGpu;
 use crate::render::theme::RenderTheme;
 use crate::render::InterpState;
 use crate::tables::geom3::{phys_to_table3, to_table3, upper_z_for_table, LOWER_DECK_Z};
-use crate::tables::{PropKind, TableDef};
+use crate::tables::{PostStyle, PropKind, TableDef, TableId};
 use glam::{Mat4, Quat, Vec3};
 
 #[repr(C)]
@@ -21,6 +21,7 @@ pub struct FrameUniforms {
     pub bg_top_exp: [f32; 4],      // rgb + exposure
     pub bg_bot_bloom: [f32; 4],    // rgb + bloom_strength
     pub post_params: [f32; 4],     // bloom_threshold, shadow_bias, encode_srgb, tilt_dim
+    pub accent_pad: [f32; 4],      // table accent rgb for moody arcade bokeh backdrop
     pub light_count_pad: [u32; 4], // x = point light count
     pub sh9: [[f32; 4]; 9],
     pub lights: [PointLight; MAX_POINT_LIGHTS],
@@ -54,13 +55,18 @@ pub enum StaticMeshId {
     LowerWalls,
     UpperWalls,
     Slingshots,
+    PlasticTrim,
+    Screws,
     Pillar,
+    HexPillar,
     LowerFlipperL,
     LowerFlipperR,
+    LowerFlipperUpper,
     UpperFlipperL,
     UpperFlipperR,
     LowerFlipperRubberL,
     LowerFlipperRubberR,
+    LowerFlipperUpperRubber,
     UpperFlipperRubberL,
     UpperFlipperRubberR,
     BallSphere,
@@ -72,6 +78,8 @@ pub enum StaticMeshId {
     BumperCap,
     HoleRim,
     PlasmaTurbine,
+    SpinnerBlade,
+    DropSlot,
     CoilCore,
     ReactorCore,
     GimbalRing,
@@ -79,7 +87,6 @@ pub enum StaticMeshId {
     UnitBox,
     Bell,
     BellTower,
-    FerryCage,
     Dynamite,
     MineArch,
     VaultWheel,
@@ -146,6 +153,7 @@ pub fn build_frame_scene(
 ) -> FrameScene {
     let table_xf = Mat4::from_translation(Vec3::new(shake_table[0], shake_table[1], 0.0)) * table_rotation_mat();
     let (light_vp, key_dir) = Camera::light_view_proj(theme.is_dark);
+    let pal = &table.art.palette;
 
     let tilted = game.tilt.level() == TiltLevel::Tilted;
     let overdrive = game.scoring.overdrive_active();
@@ -174,32 +182,31 @@ pub fn build_frame_scene(
             if encode_srgb { 1.0 } else { 0.0 },
             tilt_dim,
         ],
+        accent_pad: [pal.accent[0], pal.accent[1], pal.accent[2], 1.0],
         light_count_pad: [lights.count as u32, 0, 0, 0],
         sh9,
         lights: lights.lights,
     };
 
     let mut particles = particles;
-    let mut draws = Vec::with_capacity(160);
-    let pal = &table.art.palette;
+    let mut draws = Vec::with_capacity(220);
 
-    // 1. Cabinet shell & mitered walls
-    let cab_base_col = if table.brass_cabinet { [0.46, 0.24, 0.11, 1.0] } else { [0.22, 0.16, 0.13, 1.0] };
+    // 1. Cabinet shell & mitered rails
+    let cab_base_col = if table.brass_cabinet { [0.46, 0.24, 0.11, 1.0] } else { [0.20, 0.15, 0.12, 1.0] };
     draws.push(DrawCmd {
         mesh: StaticMeshId::CabinetBody,
         pass: MaterialKind::Opaque,
         uniforms: make_obj(table_xf, cab_base_col, 0.40, 0.10, 0.3, [0.0; 3], 4.0, 0.0, -5.0),
         cast_shadow: true,
     });
-    // Beveled chrome / brass siderails & lockbar
     draws.push(DrawCmd {
         mesh: StaticMeshId::CabinetRails,
         pass: MaterialKind::Opaque,
         uniforms: make_obj(
             table_xf,
             [pal.rail_metal[0] * 0.85, pal.rail_metal[1] * 0.85, pal.rail_metal[2] * 0.85, 1.0],
-            pal.rail_rough.max(0.24),
-            0.92,
+            pal.rail_rough.max(0.20),
+            0.94,
             0.25,
             [0.0; 3],
             0.0,
@@ -209,11 +216,11 @@ pub fn build_frame_scene(
         cast_shadow: true,
     });
 
-    // 2. Lower Playfield (1024x2048 PBR maps)
+    // 2. Lower Playfield (1024x2048 PBR composite from WebP art or clean procedural fallback)
     draws.push(DrawCmd {
         mesh: StaticMeshId::LowerPlayfield,
         pass: MaterialKind::Opaque,
-        uniforms: make_obj(table_xf, [1.0, 1.0, 1.0, 1.0], 0.32, 0.0, 0.5, [0.0; 3], 1.0, 0.0, -5.0),
+        uniforms: make_obj(table_xf, [1.0, 1.0, 1.0, 1.0], 0.12, 0.0, 0.95, [0.0; 3], 1.0, 0.0, -5.0),
         cast_shadow: false,
     });
 
@@ -224,8 +231,8 @@ pub fn build_frame_scene(
         uniforms: make_obj(
             table_xf,
             [pal.rail_metal[0] * 0.9, pal.rail_metal[1] * 0.9, pal.rail_metal[2] * 0.9, 1.0],
-            0.24,
-            0.85,
+            0.22,
+            0.88,
             0.2,
             [0.0; 3],
             0.0,
@@ -240,8 +247,8 @@ pub fn build_frame_scene(
         uniforms: make_obj(
             table_xf,
             [pal.rail_metal[0], pal.rail_metal[1], pal.rail_metal[2], 1.0],
-            0.20,
-            0.92,
+            0.18,
+            0.94,
             0.2,
             [0.0; 3],
             0.0,
@@ -251,22 +258,44 @@ pub fn build_frame_scene(
         cast_shadow: true,
     });
 
-    // 4. Translucent slingshot covers
+    // 4. Translucent beveled playfield plastics (slings, orbit guides, chute covers) + chrome screws
     draws.push(DrawCmd {
         mesh: StaticMeshId::Slingshots,
         pass: MaterialKind::Translucent,
         uniforms: make_obj(
             table_xf,
-            [pal.accent[0] * 0.9 + 0.1, pal.accent[1] * 0.9 + 0.1, pal.accent[2] * 0.9 + 0.1, 0.85],
-            0.18,
-            0.05,
-            0.85,
-            [pal.accent[0] * 0.45 * tilt_dim, pal.accent[1] * 0.45 * tilt_dim, pal.accent[2] * 0.45 * tilt_dim],
+            [pal.accent[0] * 0.8 + 0.2, pal.accent[1] * 0.8 + 0.2, pal.accent[2] * 0.8 + 0.2, 0.56],
+            0.12,
+            0.04,
+            0.95,
+            [pal.accent[0] * 0.25 * tilt_dim, pal.accent[1] * 0.25 * tilt_dim, pal.accent[2] * 0.25 * tilt_dim],
             0.0,
-            0.4,
+            0.6,
             -5.0,
         ),
         cast_shadow: true,
+    });
+    draws.push(DrawCmd {
+        mesh: StaticMeshId::PlasticTrim,
+        pass: MaterialKind::Translucent,
+        uniforms: make_obj(
+            table_xf,
+            [pal.accent[0] * 0.7 + 0.3, pal.accent[1] * 0.7 + 0.3, pal.accent[2] * 0.7 + 0.3, 0.42],
+            0.12,
+            0.02,
+            0.95,
+            [pal.accent[0] * 0.14 * tilt_dim, pal.accent[1] * 0.14 * tilt_dim, pal.accent[2] * 0.14 * tilt_dim],
+            0.0,
+            0.7,
+            -5.0,
+        ),
+        cast_shadow: false,
+    });
+    draws.push(DrawCmd {
+        mesh: StaticMeshId::Screws,
+        pass: MaterialKind::Opaque,
+        uniforms: make_obj(table_xf, [0.94, 0.96, 0.99, 1.0], 0.14, 0.98, 0.2, [0.0; 3], 0.0, 0.0, -5.0),
+        cast_shadow: false,
     });
 
     // 5. Recessed plunger 3D coiled helical spring & shooter rod
@@ -290,23 +319,28 @@ pub fn build_frame_scene(
         cast_shadow: true,
     });
 
-    // 6. Four turned metal pillars under Upper Deck
-    for &(px, py) in &[(0.125f32, 0.075f32), (0.775, 0.075), (0.125, 0.445), (0.775, 0.445)] {
-        let h_target = upper_z_for_table(table.upper_extra_pitch_deg, py) - 0.012;
-        let sc_z = h_target / 0.148;
-        let p_xf = table_xf
-            * Mat4::from_translation(Vec3::from_array(to_table3(px, py, 0.0)))
-            * Mat4::from_scale(Vec3::new(1.0, 1.0, sc_z));
+    // 6. Sculpted vertex posts at EVERY polygon vertex of the custom mini-deck (§3.2)
+    let (post_mesh_id, post_col, post_rough, post_met, post_pass) = match table.upper_post_style {
+        PostStyle::FrostedAcrylic => (StaticMeshId::Pillar, [0.80, 0.96, 1.0, 0.72], 0.34, 0.05, MaterialKind::Translucent),
+        PostStyle::HexChrome => (StaticMeshId::HexPillar, [0.90, 0.94, 0.98, 1.0], 0.16, 0.98, MaterialKind::Opaque),
+        PostStyle::Brass => (StaticMeshId::HexPillar, [0.94, 0.76, 0.30, 1.0], 0.20, 0.98, MaterialKind::Opaque),
+    };
+    for &(px, py) in &table.footprint {
+        let p_xf = table_xf * Mat4::from_translation(Vec3::from_array(to_table3(px, py, 0.0)));
         draws.push(DrawCmd {
-            mesh: StaticMeshId::Pillar,
-            pass: MaterialKind::Opaque,
+            mesh: post_mesh_id,
+            pass: post_pass,
             uniforms: make_obj(
                 p_xf,
-                [pal.rail_metal[0], pal.rail_metal[1], pal.rail_metal[2], 1.0],
-                pal.rail_rough * 0.8,
-                0.98,
-                0.2,
-                [0.0; 3],
+                post_col,
+                post_rough,
+                post_met,
+                0.35,
+                if table.upper_post_style == PostStyle::FrostedAcrylic {
+                    [pal.rim_glow[0] * 0.25 * tilt_dim, pal.rim_glow[1] * 0.25 * tilt_dim, pal.rim_glow[2] * 0.25 * tilt_dim]
+                } else {
+                    [0.0; 3]
+                },
                 0.0,
                 0.0,
                 -5.0,
@@ -315,110 +349,97 @@ pub fn build_frame_scene(
         });
     }
 
-    // 7. Crystal-clear Elevated Upper Deck Plate (no milky haze!) + bold neon/brass frame
+    // 7. Custom-shaped beveled clear-acrylic mini-deck + animated edge-lit LED rail (§3.2)
     draws.push(DrawCmd {
         mesh: StaticMeshId::UpperPlayfield,
         pass: MaterialKind::Translucent,
         uniforms: make_obj(
             table_xf,
             [pal.upper_tint[0], pal.upper_tint[1], pal.upper_tint[2], 1.0],
-            0.06,
+            0.05,
             0.04,
-            0.95,
-            [pal.rim_glow[0] * 0.03 * tilt_dim, pal.rim_glow[1] * 0.03 * tilt_dim, pal.rim_glow[2] * 0.03 * tilt_dim],
+            0.98,
+            [pal.rim_glow[0] * 0.02 * tilt_dim, pal.rim_glow[1] * 0.02 * tilt_dim, pal.rim_glow[2] * 0.02 * tilt_dim],
             2.0,
-            0.72,
+            0.78,
             -5.0,
         ),
         cast_shadow: false,
     });
-    let frame_is_neon = matches!(table.id, crate::tables::TableId::SaunaFrost | crate::tables::TableId::OrbitalFoundry);
-    let frame_em = if frame_is_neon {
-        [pal.rim_glow[0] * 1.35 * tilt_dim, pal.rim_glow[1] * 1.35 * tilt_dim, pal.rim_glow[2] * 1.35 * tilt_dim]
+    let prog = &game.players[game.current_player].progress;
+    let feature_lit = prog.lock_lit || game.multiball.active || prog.vault_open || overdrive;
+    let chase_pulse = if feature_lit {
+        1.15 + 0.85 * (0.5 + 0.5 * (anim_time * 8.0).sin())
     } else {
-        [pal.rim_glow[0] * 0.28 * tilt_dim, pal.rim_glow[1] * 0.28 * tilt_dim, pal.rim_glow[2] * 0.28 * tilt_dim]
+        0.95 + 0.20 * (0.5 + 0.5 * (anim_time * 2.5).sin())
     };
     draws.push(DrawCmd {
         mesh: StaticMeshId::UpperFrame,
         pass: MaterialKind::Opaque,
         uniforms: make_obj(
             table_xf,
-            [pal.rim_glow[0] * 0.92 + 0.08, pal.rim_glow[1] * 0.92 + 0.08, pal.rim_glow[2] * 0.92 + 0.08, 1.0],
-            if frame_is_neon { 0.14 } else { 0.16 },
-            if frame_is_neon { 0.20 } else { 0.96 },
-            0.90,
-            frame_em,
+            [pal.rim_glow[0] * 0.9 + 0.1, pal.rim_glow[1] * 0.9 + 0.1, pal.rim_glow[2] * 0.9 + 0.1, 1.0],
+            0.12,
+            0.25,
+            0.92,
+            [pal.rim_glow[0] * chase_pulse * tilt_dim, pal.rim_glow[1] * chase_pulse * tilt_dim, pal.rim_glow[2] * chase_pulse * tilt_dim],
             0.0,
             0.0,
             -5.0,
         ),
-        cast_shadow: true,
+        cast_shadow: false,
     });
 
-    // 8. Bold high-contrast two-tone sculpted 3D Flippers (bright core + thick rubber band wrap!)
-    let (fl_core, fl_rubber, fl_rub_em) = match table.id {
-        crate::tables::TableId::SaunaFrost => (
-            [1.0, 0.96, 0.86, 1.0],
-            [0.94, 0.20, 0.08, 1.0],
-            [0.34, 0.06, 0.02],
-        ),
-        crate::tables::TableId::OrbitalFoundry => (
-            [0.96, 0.99, 1.0, 1.0],
-            [1.0, 0.72, 0.02, 1.0],
-            [0.38, 0.22, 0.0],
-        ),
-        crate::tables::TableId::ArchipelagoExpress => (
-            [1.0, 0.94, 0.78, 1.0],
-            [0.92, 0.14, 0.12, 1.0],
-            [0.28, 0.03, 0.02],
-        ),
-        crate::tables::TableId::CanyonVault => (
-            [1.0, 0.93, 0.68, 1.0],
-            [0.10, 0.08, 0.08, 1.0],
-            [0.16, 0.04, 0.02],
-        ),
-    };
-    for (idx, fl) in world.flippers.iter().enumerate() {
+    // 8. Molded 3D flippers + dark rough rubber ring (0.7) + chrome pivot cap (§3.2)
+    //    Upper flippers use table accent colour!
+    let lower_body_col = [0.96, 0.95, 0.91, 1.0];
+    let upper_body_col = [pal.accent[0], pal.accent[1], pal.accent[2], 1.0];
+    let dark_rubber = [0.09, 0.09, 0.10, 1.0];
+
+    let mut upper_seen = 0usize;
+    for fl in &world.flippers {
         let ang_phys = interp.flipper_angle(fl.id, 1.0, fl.angle);
-        // Physics frame +y is down; table frame +Y is up -> angle_table = -ang_phys
         let z_base = match fl.deck {
             Deck::Lower => LOWER_DECK_Z + 0.004,
             Deck::Upper => upper_z_for_table(table.upper_extra_pitch_deg, fl.pivot.y * 0.5) + 0.004,
         };
         let tpos = Vec3::from_array(phys_to_table3(fl.pivot, z_base));
         let xf = table_xf * Mat4::from_translation(tpos) * Mat4::from_rotation_z(-ang_phys);
-        let (core_id, rub_id) = match (fl.deck, idx % 2) {
-            (Deck::Lower, 0) => (StaticMeshId::LowerFlipperL, StaticMeshId::LowerFlipperRubberL),
-            (Deck::Lower, _) => (StaticMeshId::LowerFlipperR, StaticMeshId::LowerFlipperRubberR),
-            (Deck::Upper, 0) => (StaticMeshId::UpperFlipperL, StaticMeshId::UpperFlipperRubberL),
-            (Deck::Upper, _) => (StaticMeshId::UpperFlipperR, StaticMeshId::UpperFlipperRubberR),
+        let (core_id, rub_id, body_col) = match fl.deck {
+            Deck::Lower => {
+                if fl.len < 0.11 {
+                    (StaticMeshId::LowerFlipperUpper, StaticMeshId::LowerFlipperUpperRubber, upper_body_col)
+                } else if fl.side == crate::physics::Side::Left {
+                    (StaticMeshId::LowerFlipperL, StaticMeshId::LowerFlipperRubberL, lower_body_col)
+                } else {
+                    (StaticMeshId::LowerFlipperR, StaticMeshId::LowerFlipperRubberR, lower_body_col)
+                }
+            }
+            Deck::Upper => {
+                let is_first = upper_seen == 0;
+                upper_seen += 1;
+                if is_first {
+                    (StaticMeshId::UpperFlipperL, StaticMeshId::UpperFlipperRubberL, upper_body_col)
+                } else {
+                    (StaticMeshId::UpperFlipperR, StaticMeshId::UpperFlipperRubberR, upper_body_col)
+                }
+            }
         };
-        let core_em = [fl_core[0] * 0.18 * tilt_dim, fl_core[1] * 0.18 * tilt_dim, fl_core[2] * 0.18 * tilt_dim];
         draws.push(DrawCmd {
             mesh: core_id,
             pass: MaterialKind::Opaque,
-            uniforms: make_obj(xf, fl_core, 0.16, 0.18, 0.85, core_em, 0.0, 0.0, -5.0),
+            uniforms: make_obj(xf, body_col, 0.22, 0.18, 0.85, [body_col[0] * 0.10 * tilt_dim, body_col[1] * 0.10 * tilt_dim, body_col[2] * 0.10 * tilt_dim], 0.0, 0.0, -5.0),
             cast_shadow: true,
         });
         draws.push(DrawCmd {
             mesh: rub_id,
             pass: MaterialKind::Opaque,
-            uniforms: make_obj(
-                xf,
-                fl_rubber,
-                0.34,
-                0.08,
-                0.65,
-                [fl_rub_em[0] * tilt_dim, fl_rub_em[1] * tilt_dim, fl_rub_em[2] * tilt_dim],
-                0.0,
-                0.0,
-                -5.0,
-            ),
+            uniforms: make_obj(xf, dark_rubber, 0.70, 0.02, 0.05, [0.0; 3], 0.0, 0.0, -5.0),
             cast_shadow: true,
         });
     }
 
-    // 9. Playfield lit inserts (independent emissive bloom discs on both decks!)
+    // 9. Playfield lit inserts (independent emissive bloom discs + 4 Hz objective arrows!)
     for (i, ins) in table.art.inserts.iter().enumerate() {
         let bright = game.insert_brightness(ins.id, anim_time);
         let z = match ins.deck {
@@ -428,8 +449,8 @@ pub fn build_frame_scene(
         let xf = table_xf
             * Mat4::from_translation(Vec3::from_array(to_table3(ins.nx, ins.ny, z)))
             * Mat4::from_rotation_z(-ins.rot);
-        let base_alpha = 0.22 + 0.68 * bright;
-        let glow_mul = (0.08 + 2.4 * bright) * tilt_dim;
+        let base_alpha = 0.22 + 0.72 * bright;
+        let glow_mul = (0.08 + 2.5 * bright) * tilt_dim;
         draws.push(DrawCmd {
             mesh: StaticMeshId::Insert(i),
             pass: MaterialKind::Translucent,
@@ -448,17 +469,17 @@ pub fn build_frame_scene(
         });
     }
 
-    // 10. Ramps, wireforms, helix & lift tubes
+    // 10. Ramps, wireforms (cross-ties every 0.05 W), helix & lifts
     for (i, _tp) in table.paths.iter().enumerate() {
         draws.push(DrawCmd {
             mesh: StaticMeshId::RampFloor(i),
             pass: MaterialKind::Translucent,
             uniforms: make_obj(
                 table_xf,
-                [pal.accent[0] * 0.65 + 0.25, pal.accent[1] * 0.65 + 0.25, pal.accent[2] * 0.65 + 0.25, 0.36],
-                0.10,
+                [pal.accent[0] * 0.65 + 0.25, pal.accent[1] * 0.65 + 0.25, pal.accent[2] * 0.65 + 0.25, 0.34],
+                0.09,
                 0.08,
-                0.9,
+                0.92,
                 [pal.accent[0] * 0.10 * tilt_dim, pal.accent[1] * 0.10 * tilt_dim, pal.accent[2] * 0.10 * tilt_dim],
                 0.0,
                 0.9,
@@ -472,7 +493,7 @@ pub fn build_frame_scene(
             uniforms: make_obj(
                 table_xf,
                 [pal.rail_metal[0], pal.rail_metal[1], pal.rail_metal[2], 1.0],
-                pal.rail_rough * 0.75,
+                pal.rail_rough * 0.72,
                 0.98,
                 0.0,
                 [0.0; 3],
@@ -484,8 +505,7 @@ pub fn build_frame_scene(
         });
     }
 
-    // 11. Table-specific hero 3D props
-    let prog = &game.players[game.current_player].progress;
+    // 11. Sculpted 3D hardware & hero toys per table (§3.2)
     for prop in &table.props {
         let z_deck = match prop.deck {
             Deck::Lower => 0.0,
@@ -493,49 +513,86 @@ pub fn build_frame_scene(
         };
         let pos = Vec3::from_array(to_table3(prop.nx, prop.ny, z_deck + prop.z_off));
         let base_xf = table_xf * Mat4::from_translation(pos) * Mat4::from_rotation_z(prop.rot) * Mat4::from_scale(Vec3::splat(prop.scale));
+        let col_ref = prop.collider_id.and_then(|cid| world.collider_by_id(cid));
+        let flash = col_ref.map_or(0.0, |c| (c.flash_timer / 0.12).clamp(0.0, 1.0));
 
         match prop.kind {
-            PropKind::KiuasBumper => {
+            PropKind::KiuasBumper | PropKind::KiuasBashToy => {
+                let off = col_ref.map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
+                let k_xf = base_xf * Mat4::from_translation(off);
+                let flicker = 0.8 + 0.35 * (anim_time * 9.0 + prop.idx as f32).sin();
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::BumperSkirt,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf, [0.14, 0.15, 0.17, 1.0], 0.40, 0.96, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(k_xf, [0.85, 0.88, 0.92, 1.0], 0.22, 0.98, 0.0, [1.0 * flash * tilt_dim, 0.4 * flash * tilt_dim, 0.1 * flash * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::KiuasStones,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf, [0.34, 0.30, 0.28, 1.0], 0.85, 0.05, 0.0, [0.22 * tilt_dim, 0.06 * tilt_dim, 0.02 * tilt_dim], 3.0, 0.0, -5.0),
+                    uniforms: make_obj(k_xf, [0.28, 0.25, 0.24, 1.0], 0.85, 0.05, 0.0, [0.55 * flicker * tilt_dim, 0.16 * flicker * tilt_dim, 0.03 * flicker * tilt_dim], 3.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
-                let boost = if hot_stones { 2.8 } else { 1.35 } * tilt_dim;
-                let cap_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.048));
+                let boost = (if hot_stones { 2.6 } else { 1.15 } + 2.8 * flash) * tilt_dim;
+                let cap_xf = k_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.048));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::BumperCap,
                     pass: MaterialKind::Translucent,
-                    uniforms: make_obj(cap_xf, [1.0, 0.48, 0.20, 0.82], 0.16, 0.0, 0.9, [1.0 * boost, 0.42 * boost, 0.14 * boost], 0.0, 0.5, -5.0),
+                    uniforms: make_obj(cap_xf, [1.0, 0.48, 0.20, 0.86], 0.14, 0.0, 0.9, [1.0 * boost, 0.42 * boost, 0.14 * boost], 0.0, 0.5, -5.0),
                     cast_shadow: true,
                 });
             }
-            PropKind::BirchDropTarget => {
-                let down = prog.birch_down.get(prop.idx as usize).copied().unwrap_or(false);
-                let dz = if down { -0.042 } else { 0.0 };
-                let xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.022 + dz)) * Mat4::from_scale(Vec3::new(0.050, 0.012, 0.045));
+            PropKind::BirchDropTarget | PropKind::LighthouseTarget | PropKind::DynamiteDropTarget => {
+                // Physical sink (0 -> 1 over 80 ms) by sink * 0.03 W + slot cover!
+                let sink = col_ref.and_then(|c| if let ColliderKind::DropTarget { sink, .. } = c.kind { Some(sink) } else { None }).unwrap_or(0.0);
+                let dz = -sink * 0.03;
+                // Dark slot cover on playfield
+                draws.push(DrawCmd {
+                    mesh: StaticMeshId::DropSlot,
+                    pass: MaterialKind::Opaque,
+                    uniforms: make_obj(base_xf, [0.05, 0.05, 0.06, 1.0], 0.78, 0.1, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
+                    cast_shadow: false,
+                });
+                let (col_rgb, mesh_id, sc) = match prop.kind {
+                    PropKind::BirchDropTarget => ([0.93, 0.89, 0.82, 1.0], StaticMeshId::UnitBox, Vec3::new(0.044, 0.011, 0.038)),
+                    PropKind::LighthouseTarget => ([0.94, 0.22, 0.18, 1.0], StaticMeshId::UnitBox, Vec3::new(0.042, 0.011, 0.038)),
+                    _ => ([0.88, 0.16, 0.12, 1.0], StaticMeshId::Dynamite, Vec3::splat(0.85)),
+                };
+                let target_xf = if mesh_id == StaticMeshId::UnitBox {
+                    base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.020 + dz)) * Mat4::from_scale(sc)
+                } else {
+                    base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, dz)) * Mat4::from_scale(sc)
+                };
+                draws.push(DrawCmd {
+                    mesh: mesh_id,
+                    pass: MaterialKind::Opaque,
+                    uniforms: make_obj(target_xf, col_rgb, 0.36, 0.06, 0.4, [0.0; 3], 0.0, 0.0, z_deck),
+                    cast_shadow: sink < 0.7,
+                });
+            }
+            PropKind::IcicleStandup | PropKind::AssayStandup | PropKind::HazardStandup => {
+                let col_rgb = match prop.kind {
+                    PropKind::IcicleStandup => [0.58, 0.94, 1.0, 1.0],
+                    PropKind::AssayStandup => [1.0, 0.84, 0.32, 1.0],
+                    _ => [1.0, 0.68, 0.05, 1.0],
+                };
+                let em = [col_rgb[0] * (0.28 + 1.5 * flash) * tilt_dim, col_rgb[1] * (0.28 + 1.5 * flash) * tilt_dim, col_rgb[2] * (0.28 + 1.5 * flash) * tilt_dim];
+                let xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.022)) * Mat4::from_scale(Vec3::new(0.044, 0.011, 0.040));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::UnitBox,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(xf, [0.92, 0.89, 0.84, 1.0], 0.65, 0.0, 0.15, [0.0; 3], 3.0, 0.0, z_deck),
-                    cast_shadow: !down,
+                    uniforms: make_obj(xf, col_rgb, 0.25, 0.22, 0.6, em, 0.0, 0.0, -5.0),
+                    cast_shadow: true,
                 });
             }
-            PropKind::IceHoleCup | PropKind::VentHoleCup | PropKind::VaultScoopCup => {
+            PropKind::IceHoleCup | PropKind::IceBathSaucer | PropKind::VentHoleCup | PropKind::OverdriveScoop | PropKind::VaultScoopCup | PropKind::MinecartKickout | PropKind::VaultVukPocket => {
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::HoleRim,
                     pass: MaterialKind::Opaque,
                     uniforms: make_obj(base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.005)), [pal.rail_metal[0], pal.rail_metal[1], pal.rail_metal[2], 1.0], 0.14, 0.98, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
-                let cup_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.001)) * Mat4::from_scale(Vec3::new(0.050, 0.050, 0.004));
+                let cup_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.001)) * Mat4::from_scale(Vec3::new(0.048, 0.048, 0.004));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::UnitBox,
                     pass: MaterialKind::Opaque,
@@ -544,7 +601,7 @@ pub fn build_frame_scene(
                 });
             }
             PropKind::LeafRollover | PropKind::IslandGate => {
-                let wire_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.020)) * Mat4::from_scale(Vec3::new(0.032, 0.004, 0.004));
+                let wire_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.020)) * Mat4::from_scale(Vec3::new(0.030, 0.004, 0.004));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::UnitBox,
                     pass: MaterialKind::Opaque,
@@ -556,7 +613,7 @@ pub fn build_frame_scene(
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::NeonLeft,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(table_xf, [0.65, 0.96, 1.0, 1.0], 0.15, 0.0, 0.9, [0.8 * tilt_dim, 2.5 * tilt_dim, 3.2 * tilt_dim], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(table_xf, [0.65, 0.96, 1.0, 1.0], 0.15, 0.0, 0.9, [0.8 * tilt_dim, 2.3 * tilt_dim, 3.0 * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: false,
                 });
             }
@@ -564,63 +621,47 @@ pub fn build_frame_scene(
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::NeonRight,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(table_xf, [0.65, 0.96, 1.0, 1.0], 0.15, 0.0, 0.9, [0.8 * tilt_dim, 2.5 * tilt_dim, 3.2 * tilt_dim], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(table_xf, [0.65, 0.96, 1.0, 1.0], 0.15, 0.0, 0.9, [0.8 * tilt_dim, 2.3 * tilt_dim, 3.0 * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: false,
                 });
             }
-            PropKind::PlasmaTurbine => {
-                let spin_ang = prop
+            PropKind::SpinnerBlade | PropKind::PlasmaTurbine => {
+                let (spin_ang, spin_vel) = prop
                     .sensor_id
                     .and_then(|sid| world.sensor_by_id(sid))
-                    .and_then(|s| if let SensorKind::Spinner { angle, .. } = s.kind { Some(angle) } else { None })
-                    .unwrap_or(0.0);
-                let xf = base_xf * Mat4::from_rotation_x(spin_ang + anim_time * 0.4);
-                let glow = if overdrive { 3.5 } else { 1.8 } * tilt_dim;
+                    .and_then(|s| if let SensorKind::Spinner { angle, ang_vel, .. } = s.kind { Some((angle, ang_vel)) } else { None })
+                    .unwrap_or((0.0, 0.0));
+                let blur_alpha = if spin_vel.abs() > 30.0 { 0.42 } else { 1.0 };
+                let pass = if blur_alpha < 0.99 { MaterialKind::Translucent } else { MaterialKind::Opaque };
+                let xf = base_xf * Mat4::from_rotation_x(spin_ang);
+                let mesh_id = if prop.kind == PropKind::PlasmaTurbine { StaticMeshId::PlasmaTurbine } else { StaticMeshId::SpinnerBlade };
+                let glow = if prop.kind == PropKind::PlasmaTurbine {
+                    [0.08 * tilt_dim, 1.2 * tilt_dim, 1.5 * tilt_dim]
+                } else {
+                    [pal.accent[0] * 0.25 * tilt_dim, pal.accent[1] * 0.25 * tilt_dim, pal.accent[2] * 0.25 * tilt_dim]
+                };
                 draws.push(DrawCmd {
-                    mesh: StaticMeshId::PlasmaTurbine,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(xf, [0.75, 0.85, 0.92, 1.0], 0.22, 0.92, 0.0, [0.05 * glow, 0.85 * glow, 1.0 * glow], 0.0, 0.0, -5.0),
+                    mesh: mesh_id,
+                    pass,
+                    uniforms: make_obj(xf, [0.90, 0.94, 0.98, blur_alpha], 0.16, 0.95, 0.2, glow, 0.0, 0.0, -5.0),
                     cast_shadow: true,
-                });
-            }
-            PropKind::CoilKicker => {
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::BumperSkirt,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf * Mat4::from_scale(Vec3::splat(0.75)), [0.78, 0.42, 0.22, 1.0], 0.28, 0.96, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
-                    cast_shadow: true,
-                });
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::CoilCore,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.032)) * Mat4::from_scale(Vec3::splat(0.75)), [1.0, 0.65, 0.12, 1.0], 0.2, 0.1, 0.8, [1.8 * tilt_dim, 0.9 * tilt_dim, 0.1 * tilt_dim], 0.0, 0.0, -5.0),
-                    cast_shadow: false,
                 });
             }
             PropKind::ReactorCore => {
-                let pulse = 2.4 + 1.2 * (anim_time * 1.2 * core::f32::consts::TAU).sin();
-                let em_col = if overdrive { [1.0, 0.62, 0.05] } else { [0.0, 0.88, 1.0] };
+                // Rotates 1 rev/s (§3.2) with pulsing cyan/amber glow
+                let rot_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.052)) * Mat4::from_rotation_z(anim_time * core::f32::consts::TAU);
+                let pulse = 2.2 + 1.1 * (anim_time * 1.5 * core::f32::consts::TAU).sin() + 2.5 * flash;
+                let em_col = if overdrive { [1.0, 0.62, 0.05] } else { [0.0, 0.90, 1.0] };
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::ReactorCore,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(
-                        base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.052)),
-                        [em_col[0], em_col[1], em_col[2], 1.0],
-                        0.15,
-                        0.2,
-                        0.9,
-                        [em_col[0] * pulse * tilt_dim, em_col[1] * pulse * tilt_dim, em_col[2] * pulse * tilt_dim],
-                        0.0,
-                        0.0,
-                        -5.0,
-                    ),
+                    uniforms: make_obj(rot_xf, [em_col[0], em_col[1], em_col[2], 1.0], 0.15, 0.2, 0.9, [em_col[0] * pulse * tilt_dim, em_col[1] * pulse * tilt_dim, em_col[2] * pulse * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
-                // 2 counter-rotating chrome gimbal rings
                 for (si, tilt) in [(1.0f32, 0.65f32), (-1.2f32, -0.65f32)] {
                     let g_xf = base_xf
                         * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.052))
-                        * Mat4::from_quat(Quat::from_rotation_z(anim_time * si) * Quat::from_rotation_x(tilt));
+                        * Mat4::from_quat(Quat::from_rotation_z(anim_time * si * core::f32::consts::TAU) * Quat::from_rotation_x(tilt));
                     draws.push(DrawCmd {
                         mesh: StaticMeshId::GimbalRing,
                         pass: MaterialKind::Opaque,
@@ -630,10 +671,7 @@ pub fn build_frame_scene(
                 }
             }
             PropKind::ArmorShield => {
-                let off = prop
-                    .collider_id
-                    .and_then(|cid| world.collider_by_id(cid))
-                    .map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
+                let off = col_ref.map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
                 let xf = base_xf * Mat4::from_translation(off + Vec3::new(0.0, 0.0, 0.025));
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::ArmorShield,
@@ -642,37 +680,18 @@ pub fn build_frame_scene(
                     cast_shadow: true,
                 });
             }
-            PropKind::HazardStandup => {
-                let xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.024)) * Mat4::from_scale(Vec3::new(0.052, 0.012, 0.044));
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::UnitBox,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(xf, [1.0, 0.68, 0.05, 1.0], 0.38, 0.2, 0.3, [0.25 * tilt_dim, 0.14 * tilt_dim, 0.0], 3.0, 0.0, -5.0),
-                    cast_shadow: true,
-                });
-            }
-            PropKind::LighthouseTarget => {
-                let down = prog.lighthouse_down.get(prop.idx as usize).copied().unwrap_or(false);
-                let dz = if down { -0.042 } else { 0.0 };
-                let xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.022 + dz)) * Mat4::from_scale(Vec3::new(0.048, 0.012, 0.044));
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::UnitBox,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(xf, [0.94, 0.25, 0.20, 1.0], 0.30, 0.08, 0.7, [0.0; 3], 3.0, 0.0, z_deck),
-                    cast_shadow: !down,
-                });
-            }
-            PropKind::BuoyBumper => {
+            PropKind::BuoyBumper | PropKind::ChimeBumper => {
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::BumperSkirt,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf * Mat4::from_scale(Vec3::splat(0.9)), [0.94, 0.88, 0.76, 1.0], 0.28, 0.1, 0.65, [0.0; 3], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(base_xf * Mat4::from_scale(Vec3::splat(0.95)), [0.94, 0.90, 0.80, 1.0], 0.22, 0.88, 0.4, [1.0 * flash * tilt_dim, 0.8 * flash * tilt_dim, 0.3 * flash * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
+                let boost = (0.35 + 3.0 * flash) * tilt_dim;
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::BumperCap,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.025)) * Mat4::from_scale(Vec3::splat(0.9)), [0.85, 0.22, 0.18, 1.0], 0.20, 0.08, 0.8, [0.9 * tilt_dim, 0.38 * tilt_dim, 0.12 * tilt_dim], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.024)) * Mat4::from_scale(Vec3::splat(0.95)), [0.94, 0.74, 0.26, 1.0], 0.16, 0.92, 0.3, [1.0 * boost, 0.78 * boost, 0.25 * boost], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
@@ -689,20 +708,37 @@ pub fn build_frame_scene(
                     uniforms: make_obj(base_xf, [0.92, 0.76, 0.34, 1.0], 0.24, 0.98, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
-                let swing = (anim_time * 1.8).sin() * 0.06;
+                let saucer_kick = prop
+                    .hole_id
+                    .and_then(|hid| world.holes.iter().find(|h| h.id == hid))
+                    .map_or(0.0, |h| (h.cooldown / 0.65).clamp(0.0, 1.0));
+                let swing_amp = 0.08 + 0.38 * saucer_kick;
+                let swing = (anim_time * (2.2 + 9.0 * saucer_kick)).sin() * swing_amp;
                 let bell_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.125)) * Mat4::from_rotation_x(swing);
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::Bell,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(bell_xf, [0.98, 0.82, 0.38, 1.0], 0.18, 0.98, 0.2, [0.15 * tilt_dim, 0.10 * tilt_dim, 0.0], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(bell_xf, [0.98, 0.82, 0.38, 1.0], 0.18, 0.98, 0.2, [0.18 * tilt_dim, 0.12 * tilt_dim, 0.0], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
-            PropKind::FerryLiftCage => {
+            PropKind::CaptiveBallToy => {
+                let off = col_ref.map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
+                let c_xf = base_xf * Mat4::from_translation(off + Vec3::new(0.0, 0.0, BALL_R));
                 draws.push(DrawCmd {
-                    mesh: StaticMeshId::FerryCage,
+                    mesh: StaticMeshId::BallSphere,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf, [0.92, 0.76, 0.34, 1.0], 0.22, 0.96, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(c_xf, [0.95, 0.82, 0.36, 1.0], 0.08, 0.98, 0.9, [0.15 * flash, 0.12 * flash, 0.0], 0.0, 0.0, -5.0),
+                    cast_shadow: true,
+                });
+            }
+            PropKind::VariTargetToy => {
+                let off = col_ref.map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
+                let xf = base_xf * Mat4::from_translation(off + Vec3::new(0.0, 0.0, 0.022)) * Mat4::from_scale(Vec3::new(0.060, 0.012, 0.036));
+                draws.push(DrawCmd {
+                    mesh: StaticMeshId::UnitBox,
+                    pass: MaterialKind::Opaque,
+                    uniforms: make_obj(xf, [0.94, 0.72, 0.24, 1.0], 0.22, 0.96, 0.2, [0.3 * flash, 0.2 * flash, 0.0], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
@@ -717,22 +753,29 @@ pub fn build_frame_scene(
                 });
             }
             PropKind::GoldNuggetBumper => {
-                let off = prop
-                    .collider_id
-                    .and_then(|cid| world.collider_by_id(cid))
-                    .map_or(Vec3::ZERO, |c| Vec3::new(c.dynamic_offset.x, -c.dynamic_offset.y, 0.0));
-                let bob_z = (anim_time * 3.0 + prop.idx as f32).sin() * 0.008;
-                let n_xf = base_xf * Mat4::from_translation(off + Vec3::new(0.0, 0.0, 0.034 + bob_z)) * Mat4::from_rotation_z(anim_time * 0.7 + prop.idx as f32);
+                draws.push(DrawCmd {
+                    mesh: StaticMeshId::BumperSkirt,
+                    pass: MaterialKind::Opaque,
+                    uniforms: make_obj(base_xf, [0.85, 0.68, 0.26, 1.0], 0.24, 0.98, 0.0, [1.0 * flash * tilt_dim, 0.7 * flash * tilt_dim, 0.1 * flash * tilt_dim], 0.0, 0.0, -5.0),
+                    cast_shadow: true,
+                });
+                let boost = (0.28 + 2.8 * flash) * tilt_dim;
+                let n_xf = base_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.042)) * Mat4::from_rotation_z(anim_time * 0.5 + prop.idx as f32);
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::GoldNugget,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(n_xf, [1.0, 0.79, 0.28, 1.0], 0.18, 1.0, 0.25, [0.35 * tilt_dim, 0.24 * tilt_dim, 0.04 * tilt_dim], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(n_xf, [1.0, 0.80, 0.28, 1.0], 0.16, 1.0, 0.30, [1.0 * boost, 0.76 * boost, 0.18 * boost], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
             PropKind::VaultWheelDoor => {
-                let open_ang = if prog.vault_open { 1.74 } else { 0.0 };
-                let spin = if prog.vault_open { 1.8 } else { 0.0 };
+                let open_prog = if prog.vault_open {
+                    (1.0 - col_ref.map_or(0.0, |c| (c.flash_timer / 0.6).clamp(0.0, 1.0))).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let open_ang = open_prog * 1.72;
+                let spin = col_ref.map_or(0.0, |c| c.door_spin);
                 let hinge_xf = base_xf
                     * Mat4::from_translation(Vec3::new(-0.042, 0.0, 0.044))
                     * Mat4::from_rotation_z(open_ang)
@@ -741,15 +784,7 @@ pub fn build_frame_scene(
                 draws.push(DrawCmd {
                     mesh: StaticMeshId::VaultWheel,
                     pass: MaterialKind::Opaque,
-                    uniforms: make_obj(hinge_xf, [0.90, 0.72, 0.28, 1.0], 0.22, 0.98, 0.1, [0.18 * tilt_dim, 0.12 * tilt_dim, 0.02 * tilt_dim], 0.0, 0.0, -5.0),
-                    cast_shadow: true,
-                });
-            }
-            PropKind::DynamiteStandup => {
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::Dynamite,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf, [0.85, 0.16, 0.12, 1.0], 0.55, 0.05, 0.2, [0.18 * tilt_dim, 0.02 * tilt_dim, 0.0], 0.0, 0.0, -5.0),
+                    uniforms: make_obj(hinge_xf, [0.90, 0.72, 0.28, 1.0], 0.20, 0.98, 0.1, [0.22 * tilt_dim, 0.15 * tilt_dim, 0.02 * tilt_dim], 0.0, 0.0, -5.0),
                     cast_shadow: true,
                 });
             }
@@ -769,24 +804,18 @@ pub fn build_frame_scene(
                     cast_shadow: false,
                 });
             }
-            PropKind::MiniMineCart => {
-                let cx = -0.02 + prog.cart_anim * 0.04;
-                draws.push(DrawCmd {
-                    mesh: StaticMeshId::UnitBox,
-                    pass: MaterialKind::Opaque,
-                    uniforms: make_obj(base_xf * Mat4::from_translation(Vec3::new(cx, 0.0, 0.015)) * Mat4::from_scale(Vec3::new(0.032, 0.020, 0.018)), [0.85, 0.65, 0.22, 1.0], 0.28, 0.92, 0.0, [0.0; 3], 0.0, 0.0, -5.0),
-                    cast_shadow: true,
-                });
-            }
+            PropKind::CoilKicker | PropKind::PlasticDeckTrim => {}
         }
     }
 
-    // 12. High-contrast mirror-chrome balls + soft contact shadows + glowing additive motion trails
+    // Subtle steam wisps from Sauna Kiuas toy / ember glow
+    let _ = TableId::SaunaFrost;
+
+    // 12. High-contrast mirror-chrome balls + contact shadows + subtle motion trails
     for bp in interp.balls_at(1.0) {
-        // Crisp dark soft contact shadow disc directly beneath the ball on its deck
         let shadow_xf = table_xf * Mat4::from_translation(Vec3::new(bp.pos_table.x, bp.pos_table.y, bp.deck_z + 0.0022));
         let mut sh_u = make_obj(shadow_xf, [0.0, 0.0, 0.0, 0.72], 1.0, 0.0, 0.0, [0.0; 3], 0.0, 0.0, -5.0);
-        sh_u.flags[3] = -1.0; // unlit soft contact shadow path in pbr.wgsl
+        sh_u.flags[3] = -1.0;
         draws.push(DrawCmd {
             mesh: StaticMeshId::BallShadow,
             pass: MaterialKind::Translucent,
@@ -802,7 +831,6 @@ pub fn build_frame_scene(
             cast_shadow: true,
         });
 
-        // Subtle glowing additive motion trail behind fast-moving balls
         if bp.speed > 0.85 {
             if let Some((_, hist)) = interp.trails.iter().find(|(id, _)| *id == bp.id) {
                 let spd_fac = ((bp.speed - 0.85) / 3.5).clamp(0.0, 1.0);
@@ -830,7 +858,7 @@ pub fn build_frame_scene(
     draws.push(DrawCmd {
         mesh: StaticMeshId::CabinetGlass,
         pass: MaterialKind::Translucent,
-        uniforms: make_obj(table_xf, [0.95, 0.98, 1.0, 0.045], 0.04, 0.04, 1.0, [0.0; 3], 0.0, 0.65, -5.0),
+        uniforms: make_obj(table_xf, [0.95, 0.98, 1.0, 0.035], 0.04, 0.04, 1.0, [0.0; 3], 0.0, 0.65, -5.0),
         cast_shadow: false,
     });
 

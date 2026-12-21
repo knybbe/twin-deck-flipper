@@ -4,9 +4,10 @@ use crate::game::{
 };
 use crate::physics::{BallMode, Deck, PhysCmd, PhysEvent, Side, SpawnPoint, World, DT_TICK};
 use crate::tables::art::{
-    INSERT_EXTRA_BALL, INSERT_JACKPOT_L, INSERT_JACKPOT_R, INSERT_LOCK_1, INSERT_LOCK_2,
+    INSERT_ARROW_HERO, INSERT_ARROW_L_ORBIT, INSERT_ARROW_RAMP_1, INSERT_ARROW_RAMP_2,
+    INSERT_ARROW_R_ORBIT, INSERT_ARROW_SCOOP, INSERT_EXTRA_BALL, INSERT_LOCK_1, INSERT_LOCK_2,
     INSERT_LOCK_3, INSERT_MULT_2X, INSERT_MULT_3X, INSERT_MULT_4X, INSERT_MULT_6X,
-    INSERT_MULT_8X, INSERT_SHOOT_AGAIN, INSERT_SUPER_JACKPOT,
+    INSERT_MULT_8X, INSERT_SHOOT_AGAIN,
 };
 use crate::tables::{
     archipelago_express, canyon_vault, orbital_foundry, sauna_frost, RulesId, TableDef, TableId,
@@ -29,7 +30,15 @@ pub enum InsertState {
     On,
     BlinkSlow,
     BlinkFast,
+    Blink4Hz,
     Pulse,
+}
+
+#[derive(Clone, Debug)]
+pub struct CalloutEntry {
+    pub text: String,
+    pub pri: u8,
+    pub ttl: f32,
 }
 
 pub struct Game {
@@ -45,7 +54,9 @@ pub struct Game {
     pub plunger: PlungerState,
     pub multiball: MultiballState,
     pub rng: Rng,
-    pub banner: Option<(String, f32)>,
+    /// Callout queue (§4.2): max 4 entries; index 0 is active. Higher pri pre-empts; equal pri queues.
+    pub callouts: Vec<CalloutEntry>,
+    pub objective: String,
     pub inserts: [InsertState; 65],
     pub high_scores: [HighScoreTable; 4],
     pub sfx_queue: Vec<SfxEvent>,
@@ -54,7 +65,7 @@ pub struct Game {
     pub pending_auto_launch: Option<(f32, f32)>,
     pub next_fx_id: u32,
     pub time: f32,
-    pub nudge_edge_flash: (f32, f32), // (left, right)
+    pub nudge_edge_flash: (f32, f32),
     pub paused: bool,
     pub left_down: bool,
     pub right_down: bool,
@@ -65,7 +76,7 @@ pub struct Game {
 
 impl Game {
     pub fn new(table_id: TableId, seed: u32) -> Self {
-        Self {
+        let mut g = Self {
             table_id,
             phase: GamePhase::TablePicker,
             players: vec![PlayerState::new(0)],
@@ -78,7 +89,8 @@ impl Game {
             plunger: PlungerState::new(),
             multiball: MultiballState::default(),
             rng: Rng::new(seed),
-            banner: None,
+            callouts: Vec::with_capacity(4),
+            objective: String::new(),
             inserts: [InsertState::Off; 65],
             high_scores: [
                 HighScoreTable::seeded(),
@@ -99,7 +111,9 @@ impl Game {
             prev_left: false,
             prev_right: false,
             pending_turn_advance: false,
-        }
+        };
+        g.refresh_objective(table_id);
+        g
     }
 
     pub fn cur_player(&self) -> &PlayerState {
@@ -108,6 +122,61 @@ impl Game {
 
     pub fn cur_player_mut(&mut self) -> &mut PlayerState {
         &mut self.players[self.current_player]
+    }
+
+    /// Push a DMD callout into the 4-entry priority queue (§4.2).
+    pub fn callout(&mut self, text: impl Into<String>, pri: u8, secs: f32) {
+        let entry = CalloutEntry {
+            text: text.into(),
+            pri,
+            ttl: secs.max(0.25),
+        };
+        if let Some(active) = self.callouts.first() {
+            if entry.pri > active.pri {
+                self.callouts.insert(0, entry);
+                if self.callouts.len() > 4 {
+                    self.callouts.truncate(4);
+                }
+                return;
+            }
+        }
+        if self.callouts.len() < 4 {
+            // Insert ordered after items with >= pri
+            let pos = self
+                .callouts
+                .iter()
+                .position(|c| c.pri < entry.pri)
+                .unwrap_or(self.callouts.len());
+            self.callouts.insert(pos, entry);
+        } else if let Some(last) = self.callouts.last_mut() {
+            if entry.pri >= last.pri {
+                *last = entry;
+            }
+        }
+    }
+
+    pub fn set_objective(&mut self, text: String) {
+        self.objective = text;
+    }
+
+    /// Legacy alias routing into the priority queue.
+    pub fn set_banner(&mut self, msg: impl Into<String>, secs: f32) {
+        self.callout(msg, 3, secs);
+    }
+
+    pub fn active_callout(&self) -> Option<&CalloutEntry> {
+        self.callouts.first()
+    }
+
+    pub fn refresh_objective(&mut self, table_id: TableId) {
+        let prog = &self.players[self.current_player].progress;
+        let obj = match table_id {
+            TableId::SaunaFrost => rules::sauna::objective(prog, &self.multiball),
+            TableId::OrbitalFoundry => rules::foundry::objective(prog, &self.multiball),
+            TableId::ArchipelagoExpress => rules::archipelago::objective(prog),
+            TableId::CanyonVault => rules::canyon::objective(prog, &self.multiball),
+        };
+        self.set_objective(obj);
     }
 
     pub fn start_game(&mut self, num_players: usize, table: &TableDef, world: &mut World) {
@@ -122,7 +191,7 @@ impl Game {
         self.hold_timers.clear();
         self.pending_auto_launch = None;
         self.paused = false;
-        self.banner = None;
+        self.callouts.clear();
         self.prepare_turn(table, world, false);
     }
 
@@ -138,48 +207,51 @@ impl Game {
 
         if is_extra_ball {
             self.players[self.current_player].progress.extra_ball_pending = false;
-            self.set_banner("SHOOT AGAIN", 2.0);
+            self.callout("EXTRA BALL", 7, 2.0);
         }
         let prog = &mut self.players[self.current_player].progress;
         prog.extra_ball_awarded_this_ball = false;
         prog.cracks_this_ball = 0;
+        prog.first_playfield_contact = false;
+        prog.plunge_elapsed = 0.0;
+        prog.skill_shot_done = false;
+        prog.vari_best_detent = 0;
 
-        // Sync persisted collider states (drop targets, gates, kickback, vault door)
+        // Sync persisted collider states
         let mut init_cmds = Vec::new();
+        if let Some(kb) = table.handles.kickback_sensor {
+            self.players[self.current_player].progress.kickback_lit = true;
+            init_cmds.push(PhysCmd::SetKickback { sensor: kb, armed: true });
+        }
+        let prog = &mut self.players[self.current_player].progress;
         match table.rules {
             RulesId::Sauna => {
+                prog.leaf_lit = [false, true, false];
                 for (i, &cid) in table.handles.drop_targets.iter().enumerate() {
                     if i < 3 {
                         init_cmds.push(PhysCmd::SetTarget { collider: cid, up: !prog.birch_down[i] });
                     }
                 }
-                if let Some(&rs) = table.handles.ramp_sensors.first() {
-                    init_cmds.push(PhysCmd::SetGate { sensor: rs, open: prog.steam_gate_open });
-                }
             }
+            RulesId::Foundry => {}
             RulesId::Archipelago => {
-                prog.kickback_lit = true;
+                prog.abcd_lit = [false, true, false, false];
                 for (i, &cid) in table.handles.drop_targets.iter().enumerate() {
-                    if i < 4 {
+                    if i < 5 {
                         init_cmds.push(PhysCmd::SetTarget { collider: cid, up: !prog.lighthouse_down[i] });
                     }
                 }
-                if let Some(kb) = table.handles.kickback_sensor {
-                    init_cmds.push(PhysCmd::SetKickback { sensor: kb, armed: true });
-                }
-                if let Some(dv) = table.handles.diverter_sensor {
-                    init_cmds.push(PhysCmd::SetDiverter { sensor: dv, open: prog.ferry_lift_timer > 0.0 });
-                }
             }
             RulesId::Canyon => {
-                if let Some(dv) = table.handles.diverter_sensor {
-                    init_cmds.push(PhysCmd::SetDiverter { sensor: dv, open: prog.spiral_gate_open });
+                for (i, &cid) in table.handles.drop_targets.iter().enumerate() {
+                    if i < 3 {
+                        init_cmds.push(PhysCmd::SetTarget { collider: cid, up: !prog.dynamite_down[i] });
+                    }
                 }
                 if let Some(vd) = table.handles.vault_door_collider {
                     init_cmds.push(PhysCmd::SetDoor { collider: vd, open: prog.vault_open });
                 }
             }
-            RulesId::Foundry => {}
         }
 
         let mut evs = Vec::new();
@@ -193,11 +265,8 @@ impl Game {
         } else {
             self.phase = GamePhase::BallReady;
         }
+        self.refresh_objective(table.id);
         self.update_inserts(table);
-    }
-
-    pub fn set_banner(&mut self, msg: impl Into<String>, secs: f32) {
-        self.banner = Some((msg.into(), secs));
     }
 
     pub fn pre_tick(&mut self, input: &InputFrame, table: &TableDef, world: &World) -> Vec<PhysCmd> {
@@ -210,10 +279,10 @@ impl Game {
         self.nudge_edge_flash.0 = (self.nudge_edge_flash.0 - dt * 3.0).max(0.0);
         self.nudge_edge_flash.1 = (self.nudge_edge_flash.1 - dt * 3.0).max(0.0);
 
-        if let Some((_, t)) = &mut self.banner {
-            *t -= dt;
-            if *t <= 0.0 {
-                self.banner = None;
+        if let Some(active) = self.callouts.first_mut() {
+            active.ttl -= dt;
+            if active.ttl <= 0.0 {
+                self.callouts.remove(0);
             }
         }
 
@@ -251,39 +320,26 @@ impl Game {
             return cmds;
         }
 
-        // Flippers
+        // Flippers + lane change
         if !self.tilt.tilted {
             if input.left_just_pressed && !self.prev_left {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperUp, 0.30, 0.9));
-                // Rotate upper rollover lanes if a ball is on the Upper Deck
-                let upper_active = world
-                    .balls
-                    .iter()
-                    .any(|b| matches!(b.mode, BallMode::Free { deck: Deck::Upper }));
-                if upper_active {
-                    let prog = &mut self.players[self.current_player].progress;
-                    match table.rules {
-                        RulesId::Sauna => rules::sauna::rotate_lanes(prog, false),
-                        RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, false),
-                        _ => {}
-                    }
+                let prog = &mut self.players[self.current_player].progress;
+                match table.rules {
+                    RulesId::Sauna => rules::sauna::rotate_lanes(prog, false),
+                    RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, false),
+                    _ => {}
                 }
             } else if !input.left_flipper && self.prev_left {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperDown, 0.30, 0.55));
             }
             if input.right_just_pressed && !self.prev_right {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperUp, 0.65, 0.9));
-                let upper_active = world
-                    .balls
-                    .iter()
-                    .any(|b| matches!(b.mode, BallMode::Free { deck: Deck::Upper }));
-                if upper_active {
-                    let prog = &mut self.players[self.current_player].progress;
-                    match table.rules {
-                        RulesId::Sauna => rules::sauna::rotate_lanes(prog, true),
-                        RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, true),
-                        _ => {}
-                    }
+                let prog = &mut self.players[self.current_player].progress;
+                match table.rules {
+                    RulesId::Sauna => rules::sauna::rotate_lanes(prog, true),
+                    RulesId::Archipelago => rules::archipelago::rotate_lanes(prog, true),
+                    _ => {}
                 }
             } else if !input.right_flipper && self.prev_right {
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::FlipperDown, 0.65, 0.55));
@@ -317,49 +373,25 @@ impl Game {
                 match dir {
                     NudgeDir::Left => {
                         self.nudge_edge_flash.0 = 1.0;
-                        self.fx_queue.push(FxEvent {
-                            kind: FxKind::NudgeLeft,
-                            nx: 0.05,
-                            ny: 0.5,
-                            deck: Deck::Lower,
-                            color: [1.0, 0.72, 0.25],
-                            intensity: 1.0,
-                            id: self.next_fx_id,
-                        });
+                        self.fx_queue.push(FxEvent { kind: FxKind::NudgeLeft, nx: 0.05, ny: 0.5, deck: Deck::Lower, color: [1.0, 0.72, 0.25], intensity: 1.0, id: self.next_fx_id });
                     }
                     NudgeDir::Right => {
                         self.nudge_edge_flash.1 = 1.0;
-                        self.fx_queue.push(FxEvent {
-                            kind: FxKind::NudgeRight,
-                            nx: 0.95,
-                            ny: 0.5,
-                            deck: Deck::Lower,
-                            color: [1.0, 0.72, 0.25],
-                            intensity: 1.0,
-                            id: self.next_fx_id,
-                        });
+                        self.fx_queue.push(FxEvent { kind: FxKind::NudgeRight, nx: 0.95, ny: 0.5, deck: Deck::Lower, color: [1.0, 0.72, 0.25], intensity: 1.0, id: self.next_fx_id });
                     }
                     NudgeDir::Up => {
                         self.nudge_edge_flash.0 = 0.7;
                         self.nudge_edge_flash.1 = 0.7;
-                        self.fx_queue.push(FxEvent {
-                            kind: FxKind::NudgeUp,
-                            nx: 0.5,
-                            ny: 0.9,
-                            deck: Deck::Lower,
-                            color: [1.0, 0.72, 0.25],
-                            intensity: 1.0,
-                            id: self.next_fx_id,
-                        });
+                        self.fx_queue.push(FxEvent { kind: FxKind::NudgeUp, nx: 0.5, ny: 0.9, deck: Deck::Lower, color: [1.0, 0.72, 0.25], intensity: 1.0, id: self.next_fx_id });
                     }
                 }
                 match lvl {
                     TiltLevel::Warning => {
-                        self.set_banner("WARNING", 0.85);
+                        self.callout("WARNING", 5, 0.9);
                         self.sfx_queue.push(SfxEvent::center(SfxKind::TiltWarn));
                     }
                     TiltLevel::Danger => {
-                        self.set_banner("DANGER", 0.95);
+                        self.callout("DANGER", 7, 1.0);
                         self.sfx_queue.push(SfxEvent::center(SfxKind::TiltBuzz));
                     }
                     TiltLevel::Tilted => {
@@ -368,18 +400,10 @@ impl Game {
                         for h in &world.holes {
                             cmds.push(PhysCmd::ReleaseCaptured { hole: h.id });
                         }
-                        self.set_banner("TILT", 99.0);
+                        self.callout("TILT", 9, 99.0);
                         self.sfx_queue.push(SfxEvent::center(SfxKind::TiltBuzz));
                         self.next_fx_id += 1;
-                        self.fx_queue.push(FxEvent {
-                            kind: FxKind::TiltDim,
-                            nx: 0.5,
-                            ny: 0.5,
-                            deck: Deck::Lower,
-                            color: [1.0, 0.2, 0.2],
-                            intensity: 1.0,
-                            id: self.next_fx_id,
-                        });
+                        self.fx_queue.push(FxEvent { kind: FxKind::TiltDim, nx: 0.5, ny: 0.5, deck: Deck::Lower, color: [1.0, 0.2, 0.2], intensity: 1.0, id: self.next_fx_id });
                     }
                     TiltLevel::Clear => {}
                 }
@@ -396,22 +420,20 @@ impl Game {
                 self.plunger.power = (self.plunger.power + dt * 1.15).min(1.0);
             }
             if input.plunger_released {
-                let explicit = if input.launch_power > 0.01 {
-                    Some(input.launch_power)
-                } else {
-                    None
-                };
+                let explicit = if input.launch_power > 0.01 { Some(input.launch_power) } else { None };
                 let p = self.plunger.release(explicit).max(0.35);
                 cmds.push(PhysCmd::PlungerRelease(p));
                 self.sfx_queue.push(SfxEvent::at_nx(SfxKind::PlungerRelease, 0.93, 1.0));
                 self.phase = GamePhase::Live;
+                self.players[self.current_player].progress.plunge_elapsed = 0.0;
             }
         } else {
             self.plunger.power = 0.0;
             self.plunger.charging = false;
+            self.players[self.current_player].progress.plunge_elapsed += dt;
         }
 
-        // Pending auto-launch (Ball Save or debug)
+        // Pending auto-launch (Ball Save)
         if let Some((timer, power)) = &mut self.pending_auto_launch {
             *timer -= dt;
             if *timer <= 0.0 {
@@ -425,7 +447,7 @@ impl Game {
 
         // Ball save timer
         if self.ball_save.tick(dt) {
-            self.pending_auto_launch = Some((0.01, 0.75));
+            self.pending_auto_launch = Some((0.01, 0.78));
         }
 
         // Multiball staggered ball launches
@@ -453,22 +475,17 @@ impl Game {
         let prog = &mut self.players[self.current_player].progress;
         match table.rules {
             RulesId::Sauna => cmds.extend(rules::sauna::tick_timers(table, prog, dt)),
+            RulesId::Foundry => rules::foundry::tick_timers(prog, dt),
             RulesId::Archipelago => cmds.extend(rules::archipelago::tick_timers(table, prog, dt)),
-            RulesId::Canyon => rules::canyon::tick_timers(prog, dt),
-            RulesId::Foundry => {}
+            RulesId::Canyon => cmds.extend(rules::canyon::tick_timers(table, prog, dt)),
         }
 
+        self.refresh_objective(table.id);
         self.update_inserts(table);
         cmds
     }
 
-    /// Process physics events emitted by the step, returning follow-up physics commands.
-    pub fn handle(
-        &mut self,
-        events: &[PhysEvent],
-        table: &TableDef,
-        world: &mut World,
-    ) {
+    pub fn handle(&mut self, events: &[PhysEvent], table: &TableDef, world: &mut World) {
         let mut follow_cmds = Vec::new();
         for ev in events {
             match *ev {
@@ -476,15 +493,14 @@ impl Game {
                     if self.phase == GamePhase::BallReady {
                         self.phase = GamePhase::Live;
                     }
-                    if !self.tilt.tilted && !self.ball_save.is_active() {
+                    self.players[self.current_player].progress.plunge_elapsed = 0.0;
+                }
+                PhysEvent::Hit { pos, .. } | PhysEvent::FlipperHit { pos, .. } => {
+                    // Arm 10s ball saver from FIRST playfield contact after plunge (§1.1, §2.6)
+                    let prog = &mut self.players[self.current_player].progress;
+                    if !prog.first_playfield_contact && pos.x < 0.885 && !self.tilt.tilted {
+                        prog.first_playfield_contact = true;
                         self.ball_save.arm(BallSave::LAUNCH_SECS);
-                    }
-                    if self.plunger.skill_shot_armed && !self.tilt.tilted {
-                        self.plunger.skill_shot_armed = false;
-                        let ball_num = self.cur_player().ball as u64;
-                        self.cur_player_mut().score += 100_000 * ball_num;
-                        self.set_banner("SKILL SHOT", 1.8);
-                        self.sfx_queue.push(SfxEvent::center(SfxKind::Jackpot));
                     }
                 }
                 PhysEvent::DeckChange { to: Deck::Upper, .. } => {
@@ -496,7 +512,6 @@ impl Game {
                     self.sfx_queue.push(SfxEvent::at_nx(SfxKind::RampReject, pos.x, 0.7));
                 }
                 PhysEvent::Captured { hole, .. } => {
-                    // Virtual lock hold time 0.6 s
                     if !self.hold_timers.iter().any(|(h, _)| *h == hole) {
                         self.hold_timers.push((hole, 0.6));
                     }
@@ -504,7 +519,7 @@ impl Game {
                 PhysEvent::Drained { .. } => {
                     if world.balls.is_empty() && self.pending_auto_launch.is_none() && self.multiball.pending_spawns == 0 {
                         if !self.tilt.tilted && self.ball_save.try_save() {
-                            self.set_banner("BALL SAVED", 1.4);
+                            self.callout("BALL SAVED", 1, 1.4);
                             self.sfx_queue.push(SfxEvent::center(SfxKind::BallSaved));
                         } else {
                             self.sfx_queue.push(SfxEvent::center(SfxKind::Drain));
@@ -516,6 +531,8 @@ impl Game {
                         if table.rules == RulesId::Canyon {
                             let prog = &mut self.players[self.current_player].progress;
                             prog.vault_open = false;
+                            prog.door_armed = false;
+                            prog.door_hits = 0;
                             prog.vault_cracks = 0;
                             if let Some(vd) = table.handles.vault_door_collider {
                                 follow_cmds.push(PhysCmd::SetDoor { collider: vd, open: false });
@@ -530,7 +547,6 @@ impl Game {
                 continue;
             }
 
-            // Major shot combo tracking
             if let PhysEvent::SensorEnter { sensor, .. } = *ev {
                 if table.is_major_shot(sensor).is_some() {
                     if let Some(combo_pts) = self.scoring.register_major_shot() {
@@ -540,25 +556,24 @@ impl Game {
                 }
             }
 
-            // Table-specific rule evaluation
             let prog = &mut self.players[self.current_player].progress;
             let rule_out = match table.rules {
                 RulesId::Sauna => rules::sauna::handle_event(table, ev, prog, &mut self.scoring, &mut self.multiball, &mut self.next_fx_id),
                 RulesId::Foundry => rules::foundry::handle_event(table, ev, prog, &mut self.scoring, &mut self.multiball, &mut self.next_fx_id),
                 RulesId::Archipelago => rules::archipelago::handle_event(table, ev, prog, &mut self.scoring, &mut self.multiball, &mut self.next_fx_id),
-                RulesId::Canyon => rules::canyon::handle_event(table, ev, prog, &mut self.scoring, &mut self.multiball, &mut self.next_fx_id),
+                RulesId::Canyon => rules::canyon::handle_event(table, world, ev, prog, &mut self.scoring, &mut self.multiball, &mut self.next_fx_id),
             };
             if rule_out.score > 0 {
                 self.players[self.current_player].score += rule_out.score;
             }
             if rule_out.advance_mult {
                 let m = self.scoring.advance_multiplier();
-                if rule_out.banner.is_none() {
-                    self.set_banner(format!("{}X MULTIPLIER", m), 1.4);
+                if rule_out.callout.is_none() {
+                    self.callout(format!("{}X BONUS", m), 1, 1.4);
                 }
             }
-            if let Some(msg) = rule_out.banner {
-                self.set_banner(msg, 1.8);
+            if let Some((msg, pri, secs)) = rule_out.callout {
+                self.callout(msg, pri, secs);
             }
             follow_cmds.extend(rule_out.cmds);
             self.sfx_queue.extend(rule_out.sfx);
@@ -573,6 +588,7 @@ impl Game {
         for c in follow_cmds {
             world.apply_cmd(c, &mut dummy);
         }
+        self.refresh_objective(table.id);
         self.update_inserts(table);
     }
 
@@ -581,8 +597,8 @@ impl Game {
         let (lbl, units, val) = match table.rules {
             RulesId::Sauna => ("Sauna Heat", p.progress.sauna_heat, 500),
             RulesId::Foundry => ("Spinner Ticks", p.progress.spinner_ticks, 100),
-            RulesId::Archipelago => ("Islands Lit", p.progress.islands_lit_count_bonus, 2_000),
-            RulesId::Canyon => ("Vault Cracks", p.progress.cracks_this_ball, 10_000),
+            RulesId::Archipelago => ("Islands", p.progress.islands_lit_count_bonus, 5_000),
+            RulesId::Canyon => ("Vault Hits", p.progress.cracks_this_ball, 10_000),
         };
         self.bonus = BonusTally::build(
             self.scoring.targets_hit,
@@ -607,13 +623,12 @@ impl Game {
             return;
         }
 
-        // Advance turn: P1 B1 -> P2 B1 -> ... -> P1 B2 ...
         let n = self.players.len();
         let next_p = (self.current_player + 1) % n;
         if next_p == 0 {
             if self.players[0].ball >= self.balls_per_game {
-                // Game over! Check if any player qualifies for high score
                 let top = self.players.iter().map(|p| p.score).max().unwrap_or(0);
+                self.callout("GAME OVER", 9, 99.0);
                 if self.high_scores[table.id.index()].qualifies(top) {
                     self.phase = GamePhase::InitialsEntry;
                 } else {
@@ -631,12 +646,7 @@ impl Game {
 
     pub fn submit_initials(&mut self, initials: [char; 3]) {
         let idx = self.table_id.index();
-        let mut best = 0u64;
-        for p in &self.players {
-            if p.score > best {
-                best = p.score;
-            }
-        }
+        let best = self.players.iter().map(|p| p.score).max().unwrap_or(0);
         self.high_scores[idx].insert(initials, best);
         self.phase = GamePhase::GameOver;
     }
@@ -664,67 +674,101 @@ impl Game {
         self.inserts[INSERT_LOCK_1 as usize] = if prog.locks >= 1 { InsertState::On } else if prog.lock_lit { InsertState::Pulse } else { InsertState::Off };
         self.inserts[INSERT_LOCK_2 as usize] = if prog.locks >= 2 { InsertState::On } else { InsertState::Off };
         self.inserts[INSERT_LOCK_3 as usize] = if prog.locks >= 3 { InsertState::On } else { InsertState::Off };
-        if self.multiball.active {
-            self.inserts[INSERT_JACKPOT_L as usize] = InsertState::BlinkFast;
-            self.inserts[INSERT_JACKPOT_R as usize] = InsertState::BlinkFast;
-        }
-        if self.multiball.super_lit {
-            self.inserts[INSERT_SUPER_JACKPOT as usize] = InsertState::BlinkFast;
-        }
         if prog.extra_ball_lit {
-            self.inserts[INSERT_EXTRA_BALL as usize] = InsertState::BlinkSlow;
+            self.inserts[INSERT_EXTRA_BALL as usize] = InsertState::Blink4Hz;
         }
+
+        // Guiding arrows (§2.6): solid when lit, 4 Hz blink for active objective!
+        self.inserts[INSERT_ARROW_L_ORBIT as usize] = InsertState::On;
+        self.inserts[INSERT_ARROW_R_ORBIT as usize] = InsertState::On;
+        self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::On;
+        self.inserts[INSERT_ARROW_RAMP_2 as usize] = InsertState::On;
+        self.inserts[INSERT_ARROW_SCOOP as usize] = InsertState::On;
+        self.inserts[INSERT_ARROW_HERO as usize] = InsertState::On;
 
         match table.rules {
             RulesId::Sauna => {
                 for i in 0..3 {
                     self.inserts[(sauna_frost::INSERT_LEAF_1 + i as u8) as usize] =
                         if prog.leaf_lit[i] { InsertState::On } else { InsertState::Off };
+                    self.inserts[(sauna_frost::INSERT_ICICLE_BASE + i as u8) as usize] =
+                        if prog.icicles_hit[i] { InsertState::On } else { InsertState::Pulse };
                 }
-                self.inserts[sauna_frost::INSERT_STEAM_LIT as usize] =
-                    if prog.steam_gate_open { InsertState::BlinkFast } else { InsertState::Pulse };
+                self.inserts[sauna_frost::INSERT_STEAM_LIT as usize] = InsertState::On;
                 self.inserts[sauna_frost::INSERT_HOT_STONES as usize] =
                     if prog.hot_stones_timer > 0.0 { InsertState::BlinkFast } else { InsertState::Pulse };
                 self.inserts[sauna_frost::INSERT_ICE_LOCK as usize] =
-                    if prog.lock_lit { InsertState::BlinkFast } else { InsertState::Pulse };
+                    if prog.lock_lit || self.multiball.super_lit { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[sauna_frost::INSERT_ICE_BATH as usize] =
+                    if prog.ice_bath_hurry > 0.0 { InsertState::Blink4Hz } else { InsertState::Pulse };
+                if self.multiball.active || prog.lock_lit {
+                    self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz;
+                } else if prog.ice_bath_hurry > 0.0 {
+                    self.inserts[INSERT_ARROW_SCOOP as usize] = InsertState::Blink4Hz;
+                } else {
+                    self.inserts[INSERT_ARROW_HERO as usize] = InsertState::Blink4Hz;
+                }
             }
             RulesId::Foundry => {
-                self.inserts[orbital_foundry::INSERT_CONDUIT_L as usize] =
-                    if prog.conduit_lit[0] { InsertState::On } else { InsertState::Pulse };
-                self.inserts[orbital_foundry::INSERT_CONDUIT_R as usize] =
-                    if prog.conduit_lit[1] { InsertState::On } else { InsertState::Pulse };
                 self.inserts[orbital_foundry::INSERT_OVERDRIVE as usize] =
-                    if self.scoring.overdrive_active() { InsertState::BlinkFast } else { InsertState::Pulse };
+                    if prog.overdrive_lit || self.scoring.overdrive_active() { InsertState::Blink4Hz } else { InsertState::Pulse };
                 self.inserts[orbital_foundry::INSERT_CORE_RING as usize] =
-                    if self.scoring.overdrive_active() { InsertState::BlinkFast } else { InsertState::Pulse };
-                self.inserts[orbital_foundry::INSERT_HAZARD_L as usize] = InsertState::Pulse;
-                self.inserts[orbital_foundry::INSERT_HAZARD_R as usize] = InsertState::Pulse;
+                    if prog.lock_lit || self.scoring.overdrive_active() { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[orbital_foundry::INSERT_CORE_LOCK as usize] =
+                    if prog.lock_lit { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[orbital_foundry::INSERT_KICKBACK as usize] =
+                    if prog.kickback_lit { InsertState::On } else { InsertState::Off };
+                for i in 0..4 {
+                    self.inserts[(orbital_foundry::INSERT_CAP_BASE + i as u8) as usize] =
+                        if prog.cap_hit[i] { InsertState::On } else { InsertState::Pulse };
+                }
+                if self.multiball.active {
+                    self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz;
+                    self.inserts[INSERT_ARROW_RAMP_2 as usize] = InsertState::Blink4Hz;
+                } else if prog.overdrive_lit {
+                    self.inserts[INSERT_ARROW_SCOOP as usize] = InsertState::Blink4Hz;
+                } else {
+                    self.inserts[INSERT_ARROW_HERO as usize] = InsertState::Blink4Hz;
+                }
             }
             RulesId::Archipelago => {
-                for i in 0..5 {
-                    self.inserts[(archipelago_express::INSERT_ISLAND_BASE + i as u8) as usize] =
-                        if prog.islands_lit[i] { InsertState::On } else { InsertState::Off };
+                for i in 0..4 {
+                    self.inserts[(archipelago_express::INSERT_ABCD_BASE + i as u8) as usize] =
+                        if prog.abcd_lit[i] { InsertState::On } else { InsertState::Off };
                 }
-                self.inserts[archipelago_express::INSERT_KICKBACK as usize] =
-                    if prog.kickback_lit { InsertState::On } else { InsertState::Off };
-                self.inserts[archipelago_express::INSERT_FERRY_LIFT as usize] =
-                    if prog.ferry_lift_timer > 0.0 { InsertState::BlinkFast } else { InsertState::Pulse };
-                self.inserts[archipelago_express::INSERT_BELL_JACKPOT as usize] =
-                    if prog.lock_lit || self.multiball.active { InsertState::BlinkFast } else { InsertState::Pulse };
+                self.inserts[archipelago_express::INSERT_BELL_TOWER as usize] =
+                    if prog.island_idx == 1 || prog.extra_ball_lit { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[archipelago_express::INSERT_BEACON as usize] = InsertState::Pulse;
+                self.inserts[archipelago_express::INSERT_CAPTIVE as usize] =
+                    if prog.island_idx == 0 { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[archipelago_express::INSERT_HARBOR_RAMP as usize] =
+                    if prog.island_idx == 5 { InsertState::Blink4Hz } else { InsertState::Pulse };
+                match prog.island_idx {
+                    0 => self.inserts[INSERT_ARROW_HERO as usize] = InsertState::Blink4Hz,
+                    1 => self.inserts[INSERT_ARROW_SCOOP as usize] = InsertState::Blink4Hz,
+                    4 => self.inserts[INSERT_ARROW_R_ORBIT as usize] = InsertState::Blink4Hz,
+                    5 => self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz,
+                    _ => self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz,
+                }
             }
             RulesId::Canyon => {
-                for i in 0..4 {
-                    self.inserts[(canyon_vault::INSERT_TNT_BASE + i as u8) as usize] =
-                        if prog.tnt_hit[i] { InsertState::On } else { InsertState::Pulse };
-                }
-                self.inserts[canyon_vault::INSERT_SPIRAL_LIT as usize] =
-                    if prog.spiral_gate_open { InsertState::BlinkFast } else { InsertState::Pulse };
-                for i in 0..4 {
-                    self.inserts[(canyon_vault::INSERT_CRACK_BASE + i) as usize] =
-                        if prog.vault_cracks > i { InsertState::On } else { InsertState::Off };
+                for i in 0..3 {
+                    self.inserts[(canyon_vault::INSERT_DYN_BASE + i as u8) as usize] =
+                        if prog.dynamite_down[i] { InsertState::On } else { InsertState::Blink4Hz };
                 }
                 self.inserts[canyon_vault::INSERT_VAULT_OPEN as usize] =
-                    if prog.vault_open { InsertState::BlinkFast } else { InsertState::Off };
+                    if prog.door_armed || prog.vault_open { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[canyon_vault::INSERT_GOLD_LOCK as usize] =
+                    if prog.vault_open || self.multiball.active { InsertState::Blink4Hz } else { InsertState::Pulse };
+                self.inserts[canyon_vault::INSERT_VARI as usize] =
+                    if prog.minecart_hurry > 0.0 { InsertState::Blink4Hz } else { InsertState::Pulse };
+                if prog.door_armed || prog.vault_open {
+                    self.inserts[INSERT_ARROW_HERO as usize] = InsertState::Blink4Hz;
+                } else if prog.minecart_hurry > 0.0 {
+                    self.inserts[INSERT_ARROW_SCOOP as usize] = InsertState::Blink4Hz;
+                } else {
+                    self.inserts[INSERT_ARROW_RAMP_1 as usize] = InsertState::Blink4Hz;
+                }
             }
         }
     }
@@ -738,6 +782,7 @@ impl Game {
             InsertState::On => 1.0,
             InsertState::BlinkSlow => if (t * 2.2).sin() > 0.0 { 1.0 } else { 0.12 },
             InsertState::BlinkFast => if (t * 7.5).sin() > 0.0 { 1.0 } else { 0.08 },
+            InsertState::Blink4Hz => if (t * 4.0 * core::f32::consts::TAU).sin() > 0.0 { 1.0 } else { 0.08 },
             InsertState::Pulse => 0.45 + 0.55 * (0.5 + 0.5 * (t * 3.0).sin()),
         }
     }

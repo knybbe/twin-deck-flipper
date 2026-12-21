@@ -3,10 +3,11 @@ use crate::physics::{BallMode, Deck, PhysEvent, SpawnPoint, World, DT_TICK};
 use crate::render::camera::{table_to_world, Camera};
 use crate::render::particles::ParticleGpu;
 use crate::render::scene::{build_frame_scene, FrameScene};
+use crate::render::texgen::ArtImage;
 use crate::render::{EnvMapData, InterpState, LightRig, ParticleSystem, QualityMode, RenderTheme, ThemeMode};
 use crate::tables::geom3::to_table3;
 use crate::tables::{build_table, TableDef, TableId};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 
 pub struct App {
     pub table: TableDef,
@@ -19,14 +20,17 @@ pub struct App {
     pub system_dark: bool,
     pub quality: QualityMode,
     pub env_cache: EnvMapData,
+    pub art: [Option<ArtImage>; 4],
     pub accumulator: f32,
     pub dropped_ticks: u32,
     pub shake_vel: [f32; 2],
     pub shake_pos: [f32; 2],
     pub freeze_time: Option<f32>,
     pub speed_mul: u32,
+    pub last_aspect: f32,
     pub hud_dirty: bool,
     pub table_dirty: bool,
+    pub lower_art_dirty: bool,
     pub env_dirty: bool,
     pub particle_buf: Vec<ParticleGpu>,
     pub input_latched_left: bool,
@@ -47,7 +51,6 @@ impl App {
         let table = build_table(initial_table);
         let mut world = table.build_world();
         let mut game = Game::new(initial_table, seed);
-        // Spawn a showcase ball in the plunger lane so live table preview behind picker looks authentic
         world.spawn_ball(SpawnPoint::Plunger);
         game.update_inserts(&table);
         let mut interp = InterpState::default();
@@ -65,14 +68,17 @@ impl App {
             system_dark,
             quality: QualityMode::Auto,
             env_cache,
+            art: [None, None, None, None],
             accumulator: 0.0,
             dropped_ticks: 0,
             shake_vel: [0.0; 2],
             shake_pos: [0.0; 2],
             freeze_time: None,
             speed_mul: 1,
+            last_aspect: 16.0 / 9.0,
             hud_dirty: true,
             table_dirty: true,
+            lower_art_dirty: false,
             env_dirty: true,
             particle_buf: Vec::with_capacity(256),
             input_latched_left: false,
@@ -86,6 +92,21 @@ impl App {
             input_right_held: false,
             input_plunger_held: false,
             input_plunger_drag: None,
+        }
+    }
+
+    pub fn active_art(&self) -> Option<&ArtImage> {
+        self.art[self.table.id.index()].as_ref()
+    }
+
+    pub fn set_playfield_art(&mut self, table_idx: usize, w: u32, h: u32, rgba: Vec<u8>) {
+        if table_idx >= 4 {
+            return;
+        }
+        self.art[table_idx] = Some(ArtImage { w, h, rgba });
+        if self.table.id.index() == table_idx {
+            self.lower_art_dirty = true;
+            self.hud_dirty = true;
         }
     }
 
@@ -123,6 +144,7 @@ impl App {
         self.table = build_table(id);
         self.world = self.table.build_world();
         self.game.table_id = id;
+        self.game.refresh_objective(id);
         self.world.spawn_ball(SpawnPoint::Plunger);
         self.game.update_inserts(&self.table);
         self.interp = InterpState::default();
@@ -131,6 +153,7 @@ impl App {
         self.lights.flashes.clear();
         self.env_cache = EnvMapData::generate(id, self.is_dark());
         self.table_dirty = true;
+        self.lower_art_dirty = false;
         self.env_dirty = true;
         self.hud_dirty = true;
     }
@@ -168,8 +191,8 @@ impl App {
         let spots = [
             (Deck::Lower, 0.34, 0.56, 0.4, -1.2),
             (Deck::Lower, 0.56, 0.56, -0.5, -1.0),
-            (Deck::Upper, 0.38, 0.25, 0.6, 0.4),
-            (Deck::Upper, 0.55, 0.24, -0.6, 0.3),
+            (Deck::Lower, 0.45, 0.65, 0.5, -1.4),
+            (Deck::Lower, 0.30, 0.68, 0.6, -1.1),
         ];
         let mut i = 0;
         while self.world.balls.len() < target && i < spots.len() {
@@ -183,7 +206,7 @@ impl App {
         }
         self.game.multiball.start(target as u8, self.world.balls.len());
         self.game.multiball.pending_spawns = 0;
-        self.game.set_banner("MULTIBALL", 2.0);
+        self.game.callout("MULTIBALL", 7, 2.0);
         self.game.update_inserts(&self.table);
         self.hud_dirty = true;
     }
@@ -231,7 +254,6 @@ impl App {
                 self.game.handle(&all_events, &self.table, &mut self.world);
             }
 
-            // Emit impact light flashes and particles from physics + game FX
             for ev in &all_events {
                 if let PhysEvent::Hit { pos, deck, speed, .. } = *ev {
                     if speed > 0.45 {
@@ -252,7 +274,6 @@ impl App {
                 }
             }
 
-            // Spring-damped cabinet nudge shake
             let k = 140.0f32;
             let damp = 14.0f32;
             for ax in 0..2 {
@@ -277,6 +298,7 @@ impl App {
 
     pub fn build_scene(&mut self, width: u32, height: u32, encode_srgb: bool) -> FrameScene {
         let aspect = width.max(1) as f32 / height.max(1) as f32;
+        self.last_aspect = aspect;
         let cam = Camera::fit_cabinet(aspect, self.shake_pos[0], self.shake_pos[1]);
         let theme = RenderTheme::from_dark(self.is_dark());
         let anim_t = self.freeze_time.unwrap_or(self.game.time);
@@ -295,6 +317,28 @@ impl App {
             self.shake_pos,
             encode_srgb,
         )
+    }
+
+    fn project_rect_json(&self, cam: &Camera, x0: f32, x1: f32, ny0: f32, ny1: f32, z: f32) -> String {
+        let mut mn_x = 1.0f32;
+        let mut mx_x = 0.0f32;
+        let mut mn_y = 1.0f32;
+        let mut mx_y = 0.0f32;
+        for &nx in &[x0, x1] {
+            for &ny in &[ny0, ny1] {
+                let wp = table_to_world(Vec3::from_array(to_table3(nx, ny, z)));
+                let clip = cam.view_proj * Vec4::from((wp, 1.0));
+                if clip.w > 1e-4 {
+                    let sx = 0.5 + 0.5 * (clip.x / clip.w);
+                    let sy = 0.5 - 0.5 * (clip.y / clip.w);
+                    mn_x = mn_x.min(sx);
+                    mx_x = mx_x.max(sx);
+                    mn_y = mn_y.min(sy);
+                    mx_y = mx_y.max(sy);
+                }
+            }
+        }
+        format!(r#"{{"x0":{:.4},"x1":{:.4},"y0":{:.4},"y1":{:.4}}}"#, mn_x, mx_x, mn_y, mx_y)
     }
 
     pub fn debug_state_json(&self) -> String {
@@ -321,11 +365,18 @@ impl App {
                 )
             })
             .collect();
+        let cam = Camera::fit_cabinet(self.last_aspect, self.shake_pos[0], self.shake_pos[1]);
+        let r_flippers = self.project_rect_json(&cam, 0.28, 0.62, 0.88, 0.96, 0.03);
+        let r_slings = self.project_rect_json(&cam, 0.19, 0.71, 0.71, 0.85, 0.03);
+        let r_plunger = self.project_rect_json(&cam, 0.90, 0.96, 0.91, 0.96, 0.03);
         let p = self.game.cur_player();
+        let s = &self.world.stats;
+        let art_loaded = self.art[self.table.id.index()].is_some();
         format!(
-            r#"{{"table":"{}","phase":"{:?}","score":{},"ball":{},"player":{},"players":{},"mult":{},"tilt":"{:?}","ballSave":{},"multiball":{},"paused":{},"droppedTicks":{},"balls":[{}]}}"#,
+            r#"{{"table":"{}","phase":"{:?}","artLoaded":{},"score":{},"ball":{},"player":{},"players":{},"mult":{},"tilt":"{:?}","ballSave":{},"multiball":{},"paused":{},"droppedTicks":{},"objective":"{}","stats":{{"tunnels":{},"containFixes":{},"underDeck":{},"watchdogKicks":{},"cradles":{}}},"rects":{{"flippers":{},"slings":{},"plungerTip":{}}},"balls":[{}]}}"#,
             self.table.id.slug(),
             self.game.phase,
+            art_loaded,
             p.score,
             p.ball,
             self.game.current_player + 1,
@@ -336,6 +387,15 @@ impl App {
             self.game.multiball.active,
             self.game.paused,
             self.dropped_ticks,
+            self.game.objective.replace('"', "\\\"").replace('%', ""),
+            s.tunnels,
+            s.contain_fixes,
+            s.under_deck,
+            s.watchdog_kicks,
+            s.cradles,
+            r_flippers,
+            r_slings,
+            r_plunger,
             balls.join(",")
         )
     }

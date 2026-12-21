@@ -9,7 +9,7 @@ use crate::physics::PhysCmd;
 #[derive(Default)]
 pub struct RuleOut {
     pub score: u64,
-    pub banner: Option<String>,
+    pub callout: Option<(String, u8, f32)>,
     pub cmds: Vec<PhysCmd>,
     pub sfx: Vec<SfxEvent>,
     pub fx: Vec<FxEvent>,

@@ -9,7 +9,10 @@ impl HudSnapshot {
     pub fn to_json(app: &App) -> String {
         let g = &app.game;
         let p = g.cur_player();
-        let banner = g.banner.as_ref().map(|(s, _)| escape_json(s)).unwrap_or_default();
+        let (callout, callout_pri, callout_ttl) = match g.active_callout() {
+            Some(c) => (escape_json(&c.text), c.pri, c.ttl.max(0.0)),
+            None => (String::new(), 0, 0.0),
+        };
         let phase = match g.phase {
             GamePhase::TablePicker => "picker",
             GamePhase::PassCard => "pass",
@@ -37,7 +40,7 @@ impl HudSnapshot {
             .collect();
 
         format!(
-            r#"{{"table":"{}","tableName":"{}","accent":"{}","phase":"{}","score":{},"ball":{},"ballsPerGame":{},"player":{},"playerName":"{}","playerColor":"{}","players":{},"mult":{},"combo":{},"comboShow":{},"tiltBumps":{},"tilted":{},"ballSave":{},"ballSaveBlink":{},"overdrive":{},"multiball":{},"inPlunger":{},"plungerSegs":{},"skillStart":{},"banner":"{}","nudgeL":{:.2},"nudgeR":{:.2},"leftDown":{},"rightDown":{},"paused":{},"bonusTilted":{},"bonusTotal":{},"bonusMult":{},"bonusLines":[{}],"highScores":[{}]}}"#,
+            r#"{{"table":"{}","tableName":"{}","accent":"{}","phase":"{}","score":{},"ball":{},"ballsPerGame":{},"player":{},"playerName":"{}","playerColor":"{}","players":{},"mult":{},"combo":{},"comboShow":{},"tiltBumps":{},"tilted":{},"ballSave":{},"ballSaveBlink":{},"overdrive":{},"multiball":{},"inPlunger":{},"plungerSegs":{},"skillStart":{},"dmd":{{"callout":"{}","calloutPri":{},"calloutTtl":{:.2},"objective":"{}"}},"nudgeL":{:.2},"nudgeR":{:.2},"leftDown":{},"rightDown":{},"paused":{},"bonusTilted":{},"bonusTotal":{},"bonusMult":{},"bonusLines":[{}],"highScores":[{}]}}"#,
             app.table.id.slug(),
             escape_json(app.table.name),
             app.table.art.accent_hex,
@@ -61,7 +64,10 @@ impl HudSnapshot {
             in_plunger,
             g.plunger.segments_lit(),
             g.plunger.skill_band_start,
-            banner,
+            callout,
+            callout_pri,
+            callout_ttl,
+            escape_json(&g.objective),
             g.nudge_edge_flash.0,
             g.nudge_edge_flash.1,
             g.left_down,

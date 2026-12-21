@@ -24,7 +24,7 @@ function loadPlaywright() {
 const { chromium } = loadPlaywright();
 
 const SITE_DIR = process.env.SITE_DIR || path.resolve(__dirname, "../site");
-const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-020");
+const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-040");
 const SETTINGS_SHOTS_DIR = path.resolve(__dirname, "screenshots");
 const LIVE_URL = process.env.LIVE_URL || "";
 
@@ -37,6 +37,7 @@ const MIME = {
   ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".svg": "image/svg+xml",
 };
 
@@ -77,6 +78,10 @@ const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900, isMobile: false, hasTouch: false },
 ];
 
+function rectsOverlap(a, b) {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
 const { server, url } = LIVE_URL ? { server: null, url: LIVE_URL } : await startServer();
 
 const browser = await chromium.launch({
@@ -89,12 +94,13 @@ const browser = await chromium.launch({
 });
 
 let totalErrors = 0;
-const playtestReport = [];
+const touchPlaytest = [];
+const kbPlaytest = [];
 const gateReport = [];
 const settingsReport = {};
 const settingsShotReport = [];
 
-async function openAndWaitReady(vp, colorScheme) {
+async function openAndWaitReady(vp, colorScheme, extraQuery = "") {
   const ctx = await browser.newContext({
     viewport: { width: vp.width, height: vp.height },
     deviceScaleFactor: vp.isMobile ? 2 : 1,
@@ -108,29 +114,29 @@ async function openAndWaitReady(vp, colorScheme) {
   page.on("console", (m) => {
     if (m.type() === "error") errors.push("console.error: " + m.text());
   });
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.goto(url + extraQuery, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForFunction(() => Boolean(window.__tdf), { timeout: 25000 });
   await page.evaluate((mode) => window.__tdf.setTheme(mode), colorScheme);
-  await page.waitForTimeout(450);
+  await page.waitForTimeout(350);
   return { ctx, page, errors };
 }
 
 try {
-  // 1. REAL INTERACTIVE PLAYTEST ON ALL 4 TABLES (Phone 412x915 dark)
-  // Drag plunger & release (or hold Space + release), press L/R flippers repeatedly, verify ball launches, moves, scores, and NEVER sticks at top!
+  // 1. Live TOUCH playtest on ALL 4 tables (phone412 dark, captures {slug}-phone412.png)
   {
-    const vp = VIEWPORTS[1]; // phone412
-    const { ctx, page, errors } = await openAndWaitReady(vp, "dark");
+    const vp = VIEWPORTS[1];
+    const { ctx, page, errors } = await openAndWaitReady(vp, "dark", "?speed=2");
     await page.screenshot({ path: path.join(OUT_DIR, "picker-phone412-dark.png") });
 
     for (const slug of TABLES) {
-      await page.evaluate((s) => {
+      await page.evaluate(async (s) => {
         window.__tdf.setTable(s);
+        await window.__tdf.waitArt(s);
         window.__tdf.startGame(1);
       }, slug);
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(300);
 
-      // Drag the real plunger pull handle down and release!
+      // Drag real plunger handle down and release
       const plungerBtn = page.locator("#zone-plunger");
       const box = await plungerBtn.boundingBox();
       if (box) {
@@ -138,87 +144,178 @@ try {
         const cy = box.y + box.height / 2;
         await page.mouse.move(cx, cy);
         await page.mouse.down();
-        await page.mouse.move(cx, cy + 90, { steps: 8 });
-        await page.waitForTimeout(200);
+        await page.mouse.move(cx, cy + 95, { steps: 8 });
+        await page.waitForTimeout(160);
         await page.mouse.up();
-      } else {
-        await page.keyboard.down("Space");
-        await page.waitForTimeout(700);
-        await page.keyboard.up("Space");
       }
 
-      // Sample ball movement & flip L/R repeatedly over ~3.5s real time
-      const positions = [];
-      let midShotTaken = false;
-      for (let step = 0; step < 12; step++) {
-        await page.waitForTimeout(280);
-        // Alternate pressing real L and R flipper buttons
+      let maxScore = 0;
+      let aliveSteps = 0;
+      let midShot = false;
+      for (let step = 0; step < 18; step++) {
+        await page.waitForTimeout(300);
         const btnSel = step % 2 === 0 ? "#btn-flip-l" : "#btn-flip-r";
         const fb = await page.locator(btnSel).boundingBox();
         if (fb) {
           await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2);
           await page.mouse.down();
-          await page.waitForTimeout(90);
+          await page.waitForTimeout(80);
           await page.mouse.up();
         }
         const st = await page.evaluate(() => window.__tdf.getState());
-        positions.push({
-          score: st.score || 0,
-          balls: st.balls || st.active_balls || 0,
-          inPlay: st.in_play ?? st.phase,
-          ballY: st.ball_y ?? null,
-          watchdog: st.watchdog_kicks ?? 0,
-        });
-        if (!midShotTaken && step === 4) {
-          await page.screenshot({ path: path.join(OUT_DIR, `table-${slug}-phone412-dark.png`) });
-          midShotTaken = true;
+        maxScore = Math.max(maxScore, st.score || 0);
+        if (st.balls && st.balls.length > 0 && st.balls.some((b) => b.deck !== "plunger")) {
+          aliveSteps++;
+        }
+        if (!midShot && step === 5) {
+          await page.screenshot({ path: path.join(OUT_DIR, `${slug}-phone412.png`) });
+          midShot = true;
         }
       }
 
-      const finalState = await page.evaluate(() => ({
+      const finalInfo = await page.evaluate(() => ({
         backend: window.__tdf.getBackend(),
         hasPct: document.body.innerText.includes("%"),
+        dmdText: (document.getElementById("dmd-line")?.textContent || "").trim(),
         state: window.__tdf.getState(),
       }));
 
-      const maxScore = Math.max(...positions.map((p) => p.score || 0), finalState.state.score || 0);
-      playtestReport.push({
+      touchPlaytest.push({
         table: slug,
-        backend: finalState.backend,
+        backend: finalInfo.backend,
+        artLoaded: Boolean(finalInfo.state.artLoaded),
+        dmdObjective: finalInfo.state.objective || finalInfo.dmdText,
         maxScore,
-        hasPct: finalState.hasPct,
+        aliveSteps,
+        hasPct: finalInfo.hasPct,
         errors: errors.length,
-        finalState: finalState.state,
       });
     }
     totalErrors += errors.length;
-    if (errors.length) console.error("playtest errors:", errors);
+    if (errors.length) console.error("touch playtest errors:", errors);
     await ctx.close();
   }
 
-  // 2. Full 10-viewport Release Quality Gate matrix (5 viewports x light & dark)
+  // 2. Live KEYBOARD playtest on ALL 4 tables (desktop 1440x900 dark, captures {slug}-desktop.png)
+  {
+    const vp = VIEWPORTS[4];
+    const { ctx, page, errors } = await openAndWaitReady(vp, "dark", "?speed=2");
+    for (const slug of TABLES) {
+      await page.evaluate(async (s) => {
+        window.__tdf.setTable(s);
+        await window.__tdf.waitArt(s);
+        window.__tdf.startGame(1);
+      }, slug);
+      await page.waitForTimeout(250);
+
+      await page.keyboard.down("Space");
+      await page.waitForTimeout(650);
+      await page.keyboard.up("Space");
+
+      let maxScore = 0;
+      let aliveSteps = 0;
+      let midShot = false;
+      for (let step = 0; step < 18; step++) {
+        await page.waitForTimeout(300);
+        const key = step % 2 === 0 ? "KeyZ" : "Slash";
+        const fallback = step % 2 === 0 ? "ShiftLeft" : "ShiftRight";
+        await page.keyboard.down(fallback);
+        await page.waitForTimeout(80);
+        await page.keyboard.up(fallback);
+        void key;
+        const st = await page.evaluate(() => window.__tdf.getState());
+        maxScore = Math.max(maxScore, st.score || 0);
+        if (st.balls && st.balls.length > 0 && st.balls.some((b) => b.deck !== "plunger")) {
+          aliveSteps++;
+        }
+        if (!midShot && step === 5) {
+          await page.screenshot({ path: path.join(OUT_DIR, `${slug}-desktop.png`) });
+          midShot = true;
+        }
+      }
+
+      const finalInfo = await page.evaluate(() => ({
+        backend: window.__tdf.getBackend(),
+        hasPct: document.body.innerText.includes("%"),
+        dmdText: (document.getElementById("dmd-line")?.textContent || "").trim(),
+        state: window.__tdf.getState(),
+      }));
+
+      kbPlaytest.push({
+        table: slug,
+        backend: finalInfo.backend,
+        artLoaded: Boolean(finalInfo.state.artLoaded),
+        dmdObjective: finalInfo.state.objective || finalInfo.dmdText,
+        maxScore,
+        aliveSteps,
+        hasPct: finalInfo.hasPct,
+        errors: errors.length,
+      });
+    }
+    totalErrors += errors.length;
+    if (errors.length) console.error("keyboard playtest errors:", errors);
+    await ctx.close();
+  }
+
+  // 3. Full 10-viewport light/dark quality gate + DMD/button non-overlap against projected rects
   for (const vp of VIEWPORTS) {
     for (const scheme of ["dark", "light"]) {
       const { ctx, page, errors } = await openAndWaitReady(vp, scheme);
-      await page.evaluate(() => {
+      await page.evaluate(async () => {
         window.__tdf.setTable("sauna-frost");
+        await window.__tdf.waitArt("sauna-frost");
         window.__tdf.startGame(2);
         window.__tdf.launchBall(0.85);
         window.__tdf.spawnMultiball(2);
       });
-      await page.waitForTimeout(650);
-      const info = await page.evaluate(() => ({
-        backend: window.__tdf.getBackend(),
-        hasPct: document.body.innerText.includes("%"),
-        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-      }));
+      await page.waitForTimeout(550);
+
+      const info = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const toNorm = (el) => {
+          if (!el || el.classList.contains("hidden")) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          return { x0: r.left / vw, x1: r.right / vw, y0: r.top / vh, y1: r.bottom / vh };
+        };
+        const dmdRect = toNorm(document.querySelector(".dmd-screen"));
+        const btnLRect = toNorm(document.getElementById("btn-flip-l"));
+        const btnRRect = toNorm(document.getElementById("btn-flip-r"));
+        const st = window.__tdf.getState();
+        return {
+          backend: window.__tdf.getBackend(),
+          artLoaded: Boolean(st.artLoaded),
+          hasPct: document.body.innerText.includes("%"),
+          overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+          dmdRect,
+          btnLRect,
+          btnRRect,
+          projected: st.rects || null,
+        };
+      });
+
+      let overlap = false;
+      if (info.projected) {
+        for (const uiRect of [info.dmdRect, info.btnLRect, info.btnRRect]) {
+          if (!uiRect) continue;
+          for (const key of ["flippers", "slings", "plungerTip"]) {
+            if (info.projected[key] && rectsOverlap(uiRect, info.projected[key])) {
+              overlap = true;
+            }
+          }
+        }
+      }
+
       const fname = `gate-${vp.name}-${scheme}.png`;
       await page.screenshot({ path: path.join(OUT_DIR, fname) });
       gateReport.push({
         check: fname,
         backend: info.backend,
+        artLoaded: info.artLoaded,
         hasPct: info.hasPct,
         overflowX: info.overflowX,
+        overlap,
         errors: errors.length,
       });
       totalErrors += errors.length;
@@ -227,25 +324,9 @@ try {
     }
   }
 
-  // Desktop 1440x900 dark Orbital Foundry & Canyon Vault
+  // 4. Settings modal pause, rebind persistence & Reset Defaults
   {
     const vp = VIEWPORTS[4];
-    const { ctx, page, errors } = await openAndWaitReady(vp, "dark");
-    await page.evaluate(() => {
-      window.__tdf.setTable("orbital-foundry");
-      window.__tdf.startGame(2);
-      window.__tdf.launchBall(0.88);
-      window.__tdf.spawnMultiball(3);
-    });
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: path.join(OUT_DIR, "table-orbital-foundry-desktop-dark.png") });
-    totalErrors += errors.length;
-    await ctx.close();
-  }
-
-  // 3. Keyboard controls, Settings modal pause, rebind persistence & Reset Defaults
-  {
-    const vp = VIEWPORTS[4]; // desktop 1440x900
     const { ctx, page, errors } = await openAndWaitReady(vp, "dark");
     await page.evaluate(() => {
       window.__tdf.setTable("sauna-frost");
@@ -253,57 +334,36 @@ try {
     });
     await page.waitForTimeout(250);
 
-    // Hold Space to charge plunger and release to launch
     await page.keyboard.down("Space");
-    await page.waitForTimeout(750);
+    await page.waitForTimeout(600);
     await page.keyboard.up("Space");
 
-    // Flip with ShiftLeft & ShiftRight and verify pressed state on flipper buttons
     await page.keyboard.down("ShiftLeft");
-    await page.waitForTimeout(90);
+    await page.waitForTimeout(80);
     const shiftLeftPressed = await page.locator("#btn-flip-l").evaluate((el) => el.classList.contains("pressed"));
     await page.keyboard.up("ShiftLeft");
 
     await page.keyboard.down("ShiftRight");
-    await page.waitForTimeout(90);
+    await page.waitForTimeout(80);
     const shiftRightPressed = await page.locator("#btn-flip-r").evaluate((el) => el.classList.contains("pressed"));
     await page.keyboard.up("ShiftRight");
 
-    // Alternate flippers while ball bounces around and scores
-    let maxScore = 0;
-    let launchedFromPlunger = false;
-    for (let step = 0; step < 12; step++) {
-      await page.waitForTimeout(260);
-      const code = step % 2 === 0 ? "ShiftLeft" : "ShiftRight";
-      await page.keyboard.down(code);
-      await page.waitForTimeout(90);
-      await page.keyboard.up(code);
-      const st = await page.evaluate(() => window.__tdf.getState());
-      maxScore = Math.max(maxScore, st.score || 0);
-      if (st.balls && st.balls.some((b) => b.deck !== "plunger")) {
-        launchedFromPlunger = true;
-      }
-    }
-
-    // Mute toggle via Digit0
     const muteBefore = await page.locator("#mute-icon").textContent();
     await page.keyboard.press("Digit0");
     await page.waitForTimeout(60);
     const muteAfter = await page.locator("#mute-icon").textContent();
     await page.keyboard.press("Digit0");
 
-    // Escape opens Settings modal and pauses physics
     await page.keyboard.press("Escape");
     await page.waitForTimeout(120);
-    const modalOpen = await page.locator("dialog.ngl-settings-dialog[open]").count() > 0;
+    const modalOpen = (await page.locator("dialog.ngl-settings-dialog[open]").count()) > 0;
     const pausedState = await page.evaluate(() => window.__tdf.getState());
     const ballPosBefore = JSON.stringify(pausedState.balls || []);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(300);
     const pausedStateLater = await page.evaluate(() => window.__tdf.getState());
     const ballPosAfter = JSON.stringify(pausedStateLater.balls || []);
     const physicsPaused = Boolean(pausedState.paused && pausedStateLater.paused && ballPosBefore === ballPosAfter);
 
-    // Switch to Controls tab and rebind Nudge Left Primary from A -> Q
     await page.getByRole("tab", { name: "Controls" }).click();
     await page.waitForTimeout(100);
     const nudgeLeftRow = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
@@ -315,7 +375,6 @@ try {
     await page.waitForTimeout(100);
     const reboundLabel = (await primaryKeycap.locator(".ngl-keycap-value").textContent())?.trim();
 
-    // Reload and verify rebind persisted
     await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
     await page.waitForFunction(() => Boolean(window.__tdf), { timeout: 25000 });
     await page.keyboard.press("Escape");
@@ -325,20 +384,16 @@ try {
     const nudgeLeftRowReload = page.locator(".ngl-action-row").filter({ hasText: "Nudge Left" }).first();
     const persistedLabel = (await nudgeLeftRowReload.locator(".ngl-keycap").first().locator(".ngl-keycap-value").textContent())?.trim();
 
-    // Click Reset Defaults and verify default is restored
     await page.getByRole("button", { name: "Reset Defaults" }).click();
     await page.waitForTimeout(100);
     const resetLabel = (await nudgeLeftRowReload.locator(".ngl-keycap").first().locator(".ngl-keycap-value").textContent())?.trim();
 
-    // Close with Escape
     await page.keyboard.press("Escape");
     await page.waitForTimeout(100);
-    const closedAfterEsc = await page.locator("dialog.ngl-settings-dialog[open]").count() === 0;
+    const closedAfterEsc = (await page.locator("dialog.ngl-settings-dialog[open]").count()) === 0;
     const resumedState = await page.evaluate(() => window.__tdf.getState());
 
     Object.assign(settingsReport, {
-      launchedFromPlunger,
-      maxScore,
       shiftLeftPressed,
       shiftRightPressed,
       muteSynced: muteBefore !== muteAfter,
@@ -357,7 +412,7 @@ try {
     await ctx.close();
   }
 
-  // 4. Settings modal (Controls tab) screenshots in tests/screenshots/
+  // 5. Settings modal (Controls tab) screenshots
   const settingsShots = [
     { file: "settings-phone-light.png", vp: VIEWPORTS[1], scheme: "light" },
     { file: "settings-phone-dark.png", vp: VIEWPORTS[1], scheme: "dark" },
@@ -369,7 +424,7 @@ try {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(150);
     await page.getByRole("tab", { name: "Controls" }).click();
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(180);
     const info = await page.evaluate(() => {
       const dlg = document.querySelector("dialog.ngl-settings-dialog");
       const body = dlg?.querySelector(".ngl-settings-body");
@@ -391,12 +446,12 @@ try {
   if (server) server.close();
 }
 
-console.log(JSON.stringify({ totalErrors, playtestReport, gateReport, settingsReport, settingsShotReport }, null, 2));
-const failedScore = playtestReport.some((r) => r.maxScore <= 0 || r.hasPct);
-const failedGate = gateReport.some((r) => r.hasPct || r.overflowX);
+console.log(JSON.stringify({ totalErrors, touchPlaytest, kbPlaytest, gateReport, settingsReport, settingsShotReport }, null, 2));
+
+const failedTouch = touchPlaytest.some((r) => r.maxScore <= 0 || !r.artLoaded || !r.dmdObjective || r.hasPct || r.aliveSteps < 3);
+const failedKb = kbPlaytest.some((r) => r.maxScore <= 0 || !r.artLoaded || !r.dmdObjective || r.hasPct || r.aliveSteps < 3);
+const failedGate = gateReport.some((r) => r.hasPct || r.overflowX || r.overlap || !r.artLoaded);
 const failedSettings =
-  !settingsReport.launchedFromPlunger ||
-  settingsReport.maxScore <= 0 ||
   !settingsReport.shiftLeftPressed ||
   !settingsReport.shiftRightPressed ||
   !settingsReport.muteSynced ||
@@ -409,6 +464,7 @@ const failedSettings =
   !settingsReport.closedAfterEsc ||
   !settingsReport.resumed ||
   settingsShotReport.some((r) => r.hasPct || r.overflowX || r.dialogOverflowX || r.bodyOverflowX);
-if (totalErrors > 0 || failedScore || failedGate || failedSettings) {
+
+if (totalErrors > 0 || failedTouch || failedKb || failedGate || failedSettings) {
   process.exit(1);
 }

@@ -247,120 +247,265 @@ pub fn cabinet_glass_mesh() -> MeshData {
     m
 }
 
-/// Rounded-top-corner Upper Deck acrylic plate with chamfered bevel rim.
-pub fn upper_deck_plate(extra_pitch_deg: f32) -> MeshData {
+/// Convert normalized `(nx, ny)` polygon into CCW table-space XY points.
+fn poly_to_table_ccw(poly: &[(f32, f32)]) -> Vec<Vec2> {
+    let mut pts: Vec<Vec2> = poly.iter().map(|&(nx, ny)| Vec2::new(nx, 2.0 * (1.0 - ny))).collect();
+    let n = pts.len();
+    if n < 3 {
+        return pts;
+    }
+    let mut area2 = 0.0f32;
+    for i in 0..n {
+        let a = pts[i];
+        let b = pts[(i + 1) % n];
+        area2 += a.x * b.y - b.x * a.y;
+    }
+    if area2 < 0.0 {
+        pts.reverse();
+    }
+    pts
+}
+
+fn ear_clip(pts: &[Vec2]) -> Vec<[usize; 3]> {
+    let mut tris = Vec::new();
+    let mut idx: Vec<usize> = (0..pts.len()).collect();
+    let cross2 = |a: Vec2, b: Vec2, c: Vec2| -> f32 {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    };
+    let in_tri = |p: Vec2, a: Vec2, b: Vec2, c: Vec2| -> bool {
+        let c1 = cross2(a, b, p);
+        let c2 = cross2(b, c, p);
+        let c3 = cross2(c, a, p);
+        c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6
+    };
+    let mut guard = 0usize;
+    while idx.len() > 3 && guard < 256 {
+        guard += 1;
+        let m = idx.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let i0 = idx[(i + m - 1) % m];
+            let i1 = idx[i];
+            let i2 = idx[(i + 1) % m];
+            if cross2(pts[i0], pts[i1], pts[i2]) <= 1e-6 {
+                continue;
+            }
+            let any_inside = idx.iter().any(|&k| k != i0 && k != i1 && k != i2 && in_tri(pts[k], pts[i0], pts[i1], pts[i2]));
+            if !any_inside {
+                tris.push([i0, i1, i2]);
+                idx.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        tris.push([idx[0], idx[1], idx[2]]);
+    }
+    tris
+}
+
+/// Custom-shaped beveled clear-acrylic upper mini-deck mesh (§3.2):
+/// thickness `UPPER_DECK_THICK` (0.012 W), 45-degree bevel `0.004 W`.
+pub fn mini_deck_plate_mesh(footprint: &[(f32, f32)], extra_pitch_deg: f32) -> MeshData {
     let mut m = MeshData::new();
-    let x0 = 0.095f32;
-    let x1 = 0.805f32;
-    let ny_top = 0.045f32;
-    let ny_bot = 0.470f32;
-    let r = 0.060f32;
-    let cx_l = x0 + r;
-    let cx_r = x1 - r;
-    let cy_t = 2.0 * (1.0 - ny_top) - r; // table Y of rounded top center
-    let y_bot = 2.0 * (1.0 - ny_bot);
-    let y_top = 2.0 * (1.0 - ny_top);
-
-    let mut outline: Vec<(f32, f32)> = Vec::new();
-    outline.push((x0, y_bot));
-    outline.push((x1, y_bot));
-    for i in 0..=8 {
-        let a = i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
-        outline.push((cx_r + r * a.cos(), cy_t + r * a.sin()));
+    let pts = poly_to_table_ccw(footprint);
+    let n = pts.len();
+    if n < 3 {
+        return m;
     }
-    for i in 0..=8 {
-        let a = core::f32::consts::FRAC_PI_2 + i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
-        outline.push((cx_l + r * a.cos(), cy_t + r * a.sin()));
-    }
+    let z_top = upper_z_for_table(extra_pitch_deg, 0.25);
+    let z_bot = z_top - UPPER_DECK_THICK;
+    let bev = 0.004f32;
 
-    let z_at = |yt: f32| -> f32 {
-        let ny = 1.0 - yt * 0.5;
-        upper_z_for_table(extra_pitch_deg, ny)
-    };
-    let pitch_slope = (z_at(y_top) - z_at(y_bot)) / (y_top - y_bot);
-    let top_n = Vec3::new(0.0, -pitch_slope, 1.0).normalize();
-    let uv_of = |x: f32, yt: f32| -> [f32; 2] {
-        [(x - x0) / (x1 - x0), 1.0 - (yt - y_bot) / (y_top - y_bot)]
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    for p in &pts {
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+    }
+    let span_x = (max_x - min_x).max(0.05);
+    let span_y = (max_y - min_y).max(0.05);
+    let uv_of = |p: Vec2| -> [f32; 2] {
+        [(p.x - min_x) / span_x, 1.0 - (p.y - min_y) / span_y]
     };
 
-    // Center fan for top and bottom
-    let cx = 0.5 * (x0 + x1);
-    let cy = 0.5 * (y_bot + y_top);
-    let top_c = m.push_v(Vec3::new(cx, cy, z_at(cy)), top_n, Vec3::X, uv_of(cx, cy));
-    let bot_c = m.push_v(
-        Vec3::new(cx, cy, z_at(cy) - UPPER_DECK_THICK),
-        -top_n,
-        Vec3::X,
-        uv_of(cx, cy),
-    );
+    // Inset top ring for crisp 45-degree chamfer bevel
+    let top_pts: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let pp = pts[(i + n - 1) % n];
+            let pc = pts[i];
+            let pn = pts[(i + 1) % n];
+            let e0 = (pc - pp).normalize_or_zero();
+            let e1 = (pn - pc).normalize_or_zero();
+            let n0 = Vec2::new(-e0.y, e0.x);
+            let n1 = Vec2::new(-e1.y, e1.x);
+            let bis = (n0 + n1).normalize_or_zero();
+            let denom = bis.dot(n0).max(0.35);
+            pc + bis * (bev / denom).min(0.014)
+        })
+        .collect();
 
-    let n_pts = outline.len();
-    let top_ring_start = m.vertices.len() as u32;
-    for &(px, py) in &outline {
-        m.push_v(Vec3::new(px, py, z_at(py)), top_n, Vec3::X, uv_of(px, py));
+    let tris = ear_clip(&top_pts);
+    let top_start = m.vertices.len() as u32;
+    for &p in &top_pts {
+        m.push_v(Vec3::new(p.x, p.y, z_top), Vec3::Z, Vec3::X, uv_of(p));
     }
-    let bot_ring_start = m.vertices.len() as u32;
-    for &(px, py) in &outline {
-        m.push_v(
-            Vec3::new(px, py, z_at(py) - UPPER_DECK_THICK),
-            -top_n,
-            Vec3::X,
-            uv_of(px, py),
-        );
+    let bot_start = m.vertices.len() as u32;
+    for &p in &pts {
+        m.push_v(Vec3::new(p.x, p.y, z_bot), -Vec3::Z, Vec3::X, uv_of(p));
+    }
+    for [a, b, c] in &tris {
+        m.push_tri(top_start + *a as u32, top_start + *b as u32, top_start + *c as u32);
+        m.push_tri(bot_start + *c as u32, bot_start + *b as u32, bot_start + *a as u32);
     }
 
-    for i in 0..n_pts {
-        let j = (i + 1) % n_pts;
-        m.push_tri(top_c, top_ring_start + i as u32, top_ring_start + j as u32);
-        m.push_tri(bot_c, bot_ring_start + j as u32, bot_ring_start + i as u32);
+    // 45-degree top bevel + vertical side skirt
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let o0 = pts[i];
+        let o1 = pts[j];
+        let t0 = top_pts[i];
+        let t1 = top_pts[j];
+        let ed = (o1 - o0).normalize_or_zero();
+        let out_n = Vec3::new(ed.y, -ed.x, 0.0).normalize_or_zero();
+        let bev_n = (out_n + Vec3::Z).normalize_or_zero();
 
-        // Chamfered rim face
-        let p0 = outline[i];
-        let p1 = outline[j];
-        let edge = Vec2::new(p1.0 - p0.0, p1.1 - p0.1).normalize_or_zero();
-        let out_n = Vec3::new(edge.y, -edge.x, 0.25).normalize();
-        let a = m.push_v(Vec3::new(p0.0, p0.1, z_at(p0.1)), out_n, Vec3::new(edge.x, edge.y, 0.0), [0.0, 0.0]);
-        let b = m.push_v(Vec3::new(p1.0, p1.1, z_at(p1.1)), out_n, Vec3::new(edge.x, edge.y, 0.0), [1.0, 0.0]);
-        let c = m.push_v(Vec3::new(p1.0, p1.1, z_at(p1.1) - UPPER_DECK_THICK), out_n, Vec3::new(edge.x, edge.y, 0.0), [1.0, 1.0]);
-        let d = m.push_v(Vec3::new(p0.0, p0.1, z_at(p0.1) - UPPER_DECK_THICK), out_n, Vec3::new(edge.x, edge.y, 0.0), [0.0, 1.0]);
+        let a = m.push_v(Vec3::new(t0.x, t0.y, z_top), bev_n, Vec3::new(ed.x, ed.y, 0.0), [0.0, 0.0]);
+        let b = m.push_v(Vec3::new(t1.x, t1.y, z_top), bev_n, Vec3::new(ed.x, ed.y, 0.0), [1.0, 0.0]);
+        let c = m.push_v(Vec3::new(o1.x, o1.y, z_top - bev), bev_n, Vec3::new(ed.x, ed.y, 0.0), [1.0, 0.5]);
+        let d = m.push_v(Vec3::new(o0.x, o0.y, z_top - bev), bev_n, Vec3::new(ed.x, ed.y, 0.0), [0.0, 0.5]);
+        m.push_quad(a, d, c, b);
+
+        let a = m.push_v(Vec3::new(o0.x, o0.y, z_top - bev), out_n, Vec3::new(ed.x, ed.y, 0.0), [0.0, 0.5]);
+        let b = m.push_v(Vec3::new(o1.x, o1.y, z_top - bev), out_n, Vec3::new(ed.x, ed.y, 0.0), [1.0, 0.5]);
+        let c = m.push_v(Vec3::new(o1.x, o1.y, z_bot), out_n, Vec3::new(ed.x, ed.y, 0.0), [1.0, 1.0]);
+        let d = m.push_v(Vec3::new(o0.x, o0.y, z_bot), out_n, Vec3::new(ed.x, ed.y, 0.0), [0.0, 1.0]);
         m.push_quad(a, d, c, b);
     }
-
     m
 }
 
-/// Bold glowing neon / brass beveled tubular frame hugging the Upper Deck plate perimeter.
-pub fn upper_deck_frame_mesh(extra_pitch_deg: f32) -> MeshData {
+/// Edge-lit LED rail hugging the custom mini-deck perimeter (§3.2).
+pub fn mini_deck_led_rail_mesh(footprint: &[(f32, f32)], extra_pitch_deg: f32) -> MeshData {
     let mut m = MeshData::new();
-    let x0 = 0.095f32;
-    let x1 = 0.805f32;
-    let ny_top = 0.045f32;
-    let ny_bot = 0.470f32;
-    let r = 0.060f32;
-    let cx_l = x0 + r;
-    let cx_r = x1 - r;
-    let cy_t = 2.0 * (1.0 - ny_top) - r;
-    let y_bot = 2.0 * (1.0 - ny_bot);
-    let z_at = |yt: f32| -> f32 {
-        let ny = 1.0 - yt * 0.5;
-        upper_z_for_table(extra_pitch_deg, ny) - UPPER_DECK_THICK * 0.45
-    };
+    let pts2 = poly_to_table_ccw(footprint);
+    if pts2.len() < 3 {
+        return m;
+    }
+    let z = upper_z_for_table(extra_pitch_deg, 0.25) - UPPER_DECK_THICK * 0.55;
+    let mut pts: Vec<Vec3> = pts2.iter().map(|p| Vec3::new(p.x, p.y, z)).collect();
+    pts.push(pts[0]);
+    m.append_tube(&pts, 0.0052, 8);
+    m
+}
 
-    let mut pts: Vec<Vec3> = Vec::with_capacity(24);
-    pts.push(Vec3::new(x0, y_bot, z_at(y_bot)));
-    pts.push(Vec3::new(x1, y_bot, z_at(y_bot)));
-    for i in 0..=8 {
-        let a = i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
-        let py = cy_t + r * a.sin();
-        pts.push(Vec3::new(cx_r + r * a.cos(), py, z_at(py)));
+/// Sculpted 6-sided hex chrome/brass post for mini-deck vertices (§3.2).
+pub fn hex_post_mesh(height: f32) -> MeshData {
+    let mut m = MeshData::new();
+    let h = height.max(0.06);
+    let profile = [
+        (0.017, 0.0),
+        (0.017, 0.012),
+        (0.012, 0.018),
+        (0.011, h - 0.018),
+        (0.016, h - 0.010),
+        (0.016, h),
+    ];
+    m.append_lathe(&profile, 6, 0.0);
+    m
+}
+
+/// Translucent beveled plastic cover strips over orbit guides & chute walls + mounting screws!
+pub fn build_plastic_trim_mesh(table: &crate::tables::TableDef) -> MeshData {
+    let mut m = MeshData::new();
+    for chute in &table.chutes {
+        let lw = Vec3::new(chute.l.0, 2.0 * (1.0 - chute.l.1), 0.046);
+        let rw = Vec3::new(chute.r.0, 2.0 * (1.0 - chute.r.1), 0.046);
+        let ed = (rw - lw).normalize_or_zero();
+        let mut n_in = Vec3::new(-ed.y, ed.x, 0.0);
+        if n_in.y < 0.0 {
+            n_in = -n_in;
+        }
+        let d = chute.depth_ny * 2.0;
+        let p0 = lw;
+        let p1 = rw;
+        let p2 = rw + n_in * d;
+        let p3 = lw + n_in * d;
+        let a = m.push_v(p0, Vec3::Z, ed, [0.0, 0.0]);
+        let b = m.push_v(p1, Vec3::Z, ed, [1.0, 0.0]);
+        let c = m.push_v(p2, Vec3::Z, ed, [1.0, 1.0]);
+        let dd = m.push_v(p3, Vec3::Z, ed, [0.0, 1.0]);
+        m.push_quad(a, b, c, dd);
     }
-    for i in 0..=8 {
-        let a = core::f32::consts::FRAC_PI_2 + i as f32 / 8.0 * core::f32::consts::FRAC_PI_2;
-        let py = cy_t + r * a.sin();
-        pts.push(Vec3::new(cx_l + r * a.cos(), py, z_at(py)));
+    // Orbit arch trim plates (left & right lower plastic shoulders)
+    let l_plate = [
+        Vec2::new(0.025, 2.0 - 0.80),
+        Vec2::new(0.105, 2.0 - 0.80),
+        Vec2::new(0.105, 2.0 - 0.96),
+        Vec2::new(0.025, 2.0 - 0.96),
+    ];
+    let r_plate = [
+        Vec2::new(0.795, 2.0 - 0.80),
+        Vec2::new(0.880, 2.0 - 0.80),
+        Vec2::new(0.880, 2.0 - 0.92),
+        Vec2::new(0.795, 2.0 - 0.92),
+    ];
+    for plate in [l_plate, r_plate] {
+        let z = 0.046;
+        let a = m.push_v(Vec3::new(plate[0].x, plate[0].y, z), Vec3::Z, Vec3::X, [0.0, 0.0]);
+        let b = m.push_v(Vec3::new(plate[1].x, plate[1].y, z), Vec3::Z, Vec3::X, [1.0, 0.0]);
+        let c = m.push_v(Vec3::new(plate[2].x, plate[2].y, z), Vec3::Z, Vec3::X, [1.0, 1.0]);
+        let d = m.push_v(Vec3::new(plate[3].x, plate[3].y, z), Vec3::Z, Vec3::X, [0.0, 1.0]);
+        m.push_quad(a, b, c, d);
     }
-    pts.push(pts[0]); // close loop
-    m.append_tube(&pts, 0.0085, 8);
+    m
+}
+
+/// Chrome mounting screws sitting atop slingshot covers, chute plastics, and orbit plastics (2 each).
+pub fn build_screws_mesh(table: &crate::tables::TableDef) -> MeshData {
+    let mut m = MeshData::new();
+    let mut add_screw = |x: f32, yt: f32, z: f32| {
+        let mut s = MeshData::new();
+        s.append_lathe(&[(0.0, z + 0.0045), (0.0052, z + 0.003), (0.0055, z)], 8, 0.0);
+        m.append_transformed(&s, Mat4::from_translation(Vec3::new(x, yt, 0.0)));
+    };
+    // 2 screws per slingshot plastic cover
+    add_screw(0.212, 2.0 - 1.48, 0.042);
+    add_screw(0.246, 2.0 - 1.62, 0.042);
+    add_screw(0.688, 2.0 - 1.48, 0.042);
+    add_screw(0.654, 2.0 - 1.62, 0.042);
+    // 2 screws per chute plastic cover
+    for chute in &table.chutes {
+        add_screw(chute.l.0 + 0.012, 2.0 * (1.0 - chute.l.1) + 0.015, 0.046);
+        add_screw(chute.r.0 - 0.012, 2.0 * (1.0 - chute.r.1) + 0.015, 0.046);
+    }
+    // 2 screws on orbit plastic shoulders
+    add_screw(0.042, 2.0 - 0.84, 0.046);
+    add_screw(0.088, 2.0 - 0.92, 0.046);
+    add_screw(0.812, 2.0 - 0.82, 0.046);
+    add_screw(0.862, 2.0 - 0.90, 0.046);
+    m
+}
+
+/// Thin metallic spinner blade suspended on an axle above the spinner lane.
+pub fn spinner_blade_mesh() -> MeshData {
+    let mut m = MeshData::new();
+    m.append_box(Vec3::ZERO, Vec3::new(0.026, 0.0025, 0.018), [1.0, 1.0]);
+    m
+}
+
+/// Dark drop-target slot bezel flush on the playfield surface.
+pub fn drop_slot_mesh() -> MeshData {
+    let mut m = MeshData::new();
+    m.append_box(Vec3::new(0.0, 0.0, 0.001), Vec3::new(0.026, 0.0085, 0.0012), [1.0, 1.0]);
     m
 }
 
@@ -805,8 +950,8 @@ pub fn path_mesh(tp: &TransitPath, rails_only: bool) -> MeshData {
                 }
                 m.append_tube(&wpts, 0.0038, 6);
             }
-            // Cross-tie hoops
-            let mut next_tie = 0.08f32;
+            // Cross-tie hoops every 0.05 W (§3.2)
+            let mut next_tie = 0.05f32;
             for (i, smp) in samples.iter().enumerate() {
                 if smp.s >= next_tie && i + 1 < pts.len() {
                     let tang = (pts[i + 1] - pts[i.saturating_sub(1)]).normalize_or_zero();
@@ -818,7 +963,7 @@ pub fn path_mesh(tp: &TransitPath, rails_only: bool) -> MeshData {
                         pts[i] + side * 0.024 + Vec3::Z * 0.012,
                     ];
                     m.append_tube(&hoop, 0.003, 5);
-                    next_tie += 0.14;
+                    next_tie += 0.05;
                 }
             }
         }

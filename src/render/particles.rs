@@ -93,7 +93,7 @@ impl ParticleSystem {
         if self.steam_acc >= 1.0 {
             self.steam_acc -= 1.0;
             for p in &table.props {
-                if p.kind == PropKind::KiuasBumper && self.items.len() < Self::MAX_PARTICLES {
+                if matches!(p.kind, PropKind::KiuasBumper | PropKind::KiuasBashToy) && self.items.len() < Self::MAX_PARTICLES {
                     let tp = to_table3(p.nx, p.ny, 0.085);
                     let pos = table_to_world(Vec3::from_array(tp));
                     self.items.push(Particle {

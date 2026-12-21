@@ -22,17 +22,29 @@ if grep -rn '%' web/index.html web/js/; then
 fi
 echo "    Zero '%' OK."
 
-echo "==> 3. Running cargo test (including 4-table physics soak)..."
+echo "==> 3. Checking playfield WebP assets..."
+for slug in sauna-frost orbital-foundry archipelago-express canyon-vault; do
+  if ! test -s "web/assets/playfields/${slug}.webp"; then
+    echo "ERROR: Missing or empty asset web/assets/playfields/${slug}.webp!"
+    exit 1
+  fi
+done
+echo "    Playfield assets OK."
+
+echo "==> 4. Running cargo test..."
 cargo test
-cargo test --test physics_soak -- --nocapture
 
-echo "==> 4. Running cargo clippy (host)..."
+echo "==> 5. Running gameplay_analysis (--release)..."
+cargo test --release --test gameplay_analysis -- --nocapture
+
+echo "==> 6. Running cargo clippy (host + wasm32)..."
 cargo clippy --all-targets -- -D warnings
-
-echo "==> 5. Running cargo clippy (wasm32)..."
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 
-echo "==> 6. Building optimized web bundle..."
+echo "==> 7. Building optimized web bundle..."
 ./scripts/build_web.sh
+
+echo "==> 8. Running Playwright e2e gate (shots-040/)..."
+OUT_DIR=shots-040 node tests/e2e-gate.mjs
 
 echo "==> ALL CHECKS PASSED."

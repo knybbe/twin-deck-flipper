@@ -3,7 +3,7 @@ pub mod textures;
 
 use crate::render::mesh::{self, MeshData, Vertex};
 use crate::render::scene::{FrameUniforms, ObjectUniforms, StaticMeshId};
-use crate::render::texgen::generate_table_textures;
+use crate::render::texgen::{generate_table_textures_with_art, lower, ArtImage};
 use crate::render::EnvMapData;
 use crate::tables::TableDef;
 use std::collections::HashMap;
@@ -971,7 +971,7 @@ impl GpuRenderer {
             mat_props: None,
             mat_cabinet: None,
         };
-        renderer.load_table(table);
+        renderer.load_table(table, None);
         Ok(renderer)
     }
 
@@ -1050,14 +1050,25 @@ impl GpuRenderer {
         });
     }
 
-    pub fn load_table(&mut self, table: &TableDef) {
+    pub fn update_lower_art(&mut self, table: &TableDef, art: Option<&ArtImage>) {
+        let lower_ts = lower::composite_art(table, art);
+        self.mat_lower = Some(textures::upload_material(
+            &self.device,
+            &self.queue,
+            &self.mat_bgl,
+            &self.mat_samp,
+            &lower_ts,
+        ));
+    }
+
+    pub fn load_table(&mut self, table: &TableDef, art: Option<&ArtImage>) {
         self.meshes.clear();
         let mut add = |id: StaticMeshId, m: MeshData| {
             self.meshes.insert(id, upload_mesh(&self.device, &m, "mesh"));
         };
         add(StaticMeshId::LowerPlayfield, mesh::lower_playfield_mesh());
-        add(StaticMeshId::UpperPlayfield, mesh::upper_deck_plate(table.upper_extra_pitch_deg));
-        add(StaticMeshId::UpperFrame, mesh::upper_deck_frame_mesh(table.upper_extra_pitch_deg));
+        add(StaticMeshId::UpperPlayfield, mesh::mini_deck_plate_mesh(&table.footprint, table.upper_extra_pitch_deg));
+        add(StaticMeshId::UpperFrame, mesh::mini_deck_led_rail_mesh(&table.footprint, table.upper_extra_pitch_deg));
         add(StaticMeshId::CabinetBody, mesh::cabinet_body_mesh());
         add(StaticMeshId::CabinetRails, mesh::cabinet_rails_mesh());
         add(StaticMeshId::CabinetGlass, mesh::cabinet_glass_mesh());
@@ -1065,15 +1076,24 @@ impl GpuRenderer {
         let ep = table.upper_extra_pitch_deg;
         add(StaticMeshId::UpperWalls, mesh::build_deck_walls_mesh(&table.upper.colliders, |ny| crate::tables::geom3::upper_z_for_table(ep, ny)));
         add(StaticMeshId::Slingshots, mesh::build_slingshots_mesh());
+        add(StaticMeshId::PlasticTrim, mesh::build_plastic_trim_mesh(table));
+        add(StaticMeshId::Screws, mesh::build_screws_mesh(table));
         add(StaticMeshId::Pillar, mesh::pillar_mesh(0.148));
-        add(StaticMeshId::LowerFlipperL, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.036));
-        add(StaticMeshId::LowerFlipperR, mesh::flipper_mesh(0.115, 0.022, 0.012, 0.036));
-        add(StaticMeshId::LowerFlipperRubberL, mesh::flipper_rubber_mesh(0.115, 0.022, 0.012, 0.036));
-        add(StaticMeshId::LowerFlipperRubberR, mesh::flipper_rubber_mesh(0.115, 0.022, 0.012, 0.036));
-        if let (Some(lf), Some(rf)) = (table.upper.flippers.first(), table.upper.flippers.get(1)) {
+        add(StaticMeshId::HexPillar, mesh::hex_post_mesh(0.148));
+        add(StaticMeshId::LowerFlipperL, mesh::flipper_mesh(crate::physics::LOWER_FLIPPER_LEN, crate::physics::LOWER_FLIPPER_R_BASE, crate::physics::LOWER_FLIPPER_R_TIP, 0.036));
+        add(StaticMeshId::LowerFlipperR, mesh::flipper_mesh(crate::physics::LOWER_FLIPPER_LEN, crate::physics::LOWER_FLIPPER_R_BASE, crate::physics::LOWER_FLIPPER_R_TIP, 0.036));
+        add(StaticMeshId::LowerFlipperRubberL, mesh::flipper_rubber_mesh(crate::physics::LOWER_FLIPPER_LEN, crate::physics::LOWER_FLIPPER_R_BASE, crate::physics::LOWER_FLIPPER_R_TIP, 0.036));
+        add(StaticMeshId::LowerFlipperRubberR, mesh::flipper_rubber_mesh(crate::physics::LOWER_FLIPPER_LEN, crate::physics::LOWER_FLIPPER_R_BASE, crate::physics::LOWER_FLIPPER_R_TIP, 0.036));
+        if let Some(uf) = table.lower.flippers.iter().find(|f| f.len < 0.11) {
+            add(StaticMeshId::LowerFlipperUpper, mesh::flipper_mesh(uf.len, uf.r_base, uf.r_tip, 0.034));
+            add(StaticMeshId::LowerFlipperUpperRubber, mesh::flipper_rubber_mesh(uf.len, uf.r_base, uf.r_tip, 0.034));
+        }
+        if let Some(lf) = table.upper.flippers.first() {
             add(StaticMeshId::UpperFlipperL, mesh::flipper_mesh(lf.len, lf.r_base, lf.r_tip, 0.032));
-            add(StaticMeshId::UpperFlipperR, mesh::flipper_mesh(rf.len, rf.r_base, rf.r_tip, 0.032));
             add(StaticMeshId::UpperFlipperRubberL, mesh::flipper_rubber_mesh(lf.len, lf.r_base, lf.r_tip, 0.032));
+        }
+        if let Some(rf) = table.upper.flippers.get(1) {
+            add(StaticMeshId::UpperFlipperR, mesh::flipper_mesh(rf.len, rf.r_base, rf.r_tip, 0.032));
             add(StaticMeshId::UpperFlipperRubberR, mesh::flipper_rubber_mesh(rf.len, rf.r_base, rf.r_tip, 0.032));
         }
         add(StaticMeshId::BallSphere, mesh::uv_sphere(crate::render::interp::VISUAL_BALL_R, 18, 28));
@@ -1085,6 +1105,8 @@ impl GpuRenderer {
         add(StaticMeshId::BumperCap, mesh::bumper_cap_mesh(0.042, 0.038));
         add(StaticMeshId::HoleRim, mesh::hole_rim_mesh(0.032));
         add(StaticMeshId::PlasmaTurbine, mesh::plasma_turbine_mesh());
+        add(StaticMeshId::SpinnerBlade, mesh::spinner_blade_mesh());
+        add(StaticMeshId::DropSlot, mesh::drop_slot_mesh());
         add(StaticMeshId::CoilCore, mesh::uv_sphere(0.024, 10, 14));
         add(StaticMeshId::ReactorCore, mesh::uv_sphere(0.036, 14, 20));
         let mut gimbal = MeshData::new();
@@ -1096,7 +1118,6 @@ impl GpuRenderer {
         add(StaticMeshId::UnitBox, mesh::build_unit_box());
         add(StaticMeshId::Bell, mesh::brass_bell_mesh());
         add(StaticMeshId::BellTower, mesh::bell_tower_frame_mesh());
-        add(StaticMeshId::FerryCage, mesh::ferry_lift_cage_mesh());
         add(StaticMeshId::Dynamite, mesh::dynamite_bundle_mesh());
         add(StaticMeshId::MineArch, mesh::mine_arch_mesh());
         add(StaticMeshId::VaultWheel, mesh::vault_wheel_mesh());
@@ -1112,8 +1133,7 @@ impl GpuRenderer {
             add(StaticMeshId::Insert(i), mesh::insert_shape_mesh(ins.shape, ins.radius));
         }
 
-        // Generate procedural PBR texture sets (1024x2048 lower deck, 512x512 upper & props, 256x256 cabinet)
-        let texs = generate_table_textures(table);
+        let texs = generate_table_textures_with_art(table, art);
         self.mat_lower = Some(textures::upload_material(&self.device, &self.queue, &self.mat_bgl, &self.mat_samp, &texs.lower));
         self.mat_upper = Some(textures::upload_material(&self.device, &self.queue, &self.mat_bgl, &self.mat_samp, &texs.upper));
         self.mat_props = Some(textures::upload_material(&self.device, &self.queue, &self.mat_bgl, &self.mat_samp, &texs.props));
