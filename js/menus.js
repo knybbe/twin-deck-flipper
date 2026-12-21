@@ -17,7 +17,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   const initialsInput = document.getElementById('initials-input');
   const initialsScore = document.getElementById('initials-score');
   let playerCount = 1;
-  let ballSpeed = storage.get('ball-speed', 'standard') === 'fast' ? 'fast' : 'standard';
+  let ballSpeed = ['relaxed','standard','fast'].includes(storage.get('ball-speed', 'standard')) ? storage.get('ball-speed', 'standard') : 'standard';
   let pendingScore = 0;
 
   // Refs populated lazily when the Settings modal mounts gameSlot
@@ -46,7 +46,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   }
 
   function selectBallSpeed(mode) {
-    ballSpeed = mode === 'fast' ? 'fast' : 'standard';
+    ballSpeed = ['relaxed', 'standard', 'fast'].includes(mode) ? mode : 'standard';
     storage.set('ball-speed', ballSpeed);
     if (typeof wasm.tdf_set_ball_speed === 'function') {
       wasm.tdf_set_ball_speed(ballSpeed);
@@ -247,7 +247,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     playerGroup.append(playerRow);
     container.append(playerGroup);
 
-    // Ball Speed selector (Standard / Fast)
+    // Ball Speed selector (Relaxed / Standard / Fast)
     const speedGroup = document.createElement('div');
     speedGroup.className = 'ngl-group';
     const speedRow = document.createElement('div');
@@ -260,7 +260,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     speedSeg.setAttribute('role', 'group');
     speedSeg.setAttribute('aria-label', 'Ball speed');
     slotSpeedBtns = [];
-    for (const [mode, label] of [['standard', 'Standard'], ['fast', 'Fast']]) {
+    for (const [mode, label] of [['relaxed', 'Relaxed'], ['standard', 'Standard'], ['fast', 'Fast']]) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tdf-slot-pbtn';
@@ -301,7 +301,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     // About / backend footer
     const about = document.createElement('p');
     about.className = 'tdf-slot-about';
-    about.append('Newborg Game Labs · v0.4.1 · ');
+    about.append('Newborg Game Labs · v0.4.2 · ');
     slotBackendPill = document.createElement('span');
     slotBackendPill.id = 'backend-pill';
     slotBackendPill.textContent = ((typeof getBackend === 'function' && getBackend()) || 'GPU').toUpperCase();
@@ -320,7 +320,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   const settings = createGameSettings({
     gameId: 'twin-deck-flipper',
     title: 'Twin-Deck Flipper',
-    subtitle: 'v0.4.1',
+    subtitle: 'v0.4.2',
     actions: [
       { id: 'flipLeft', label: 'Left Flippers', defaultCodes: ['ShiftLeft', 'KeyZ', 'ArrowLeft'] },
       { id: 'flipRight', label: 'Right Flippers', defaultCodes: ['ShiftRight', 'KeyM', 'ArrowRight'] },
