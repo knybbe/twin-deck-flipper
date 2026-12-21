@@ -78,7 +78,7 @@ impl App {
             freeze_time: None,
             speed_mul: 1,
             ball_speed_mode: "standard",
-            ball_speed_scale: 1.0,
+            ball_speed_scale: BALL_SPEED_STANDARD,
             last_aspect: 16.0 / 9.0,
             hud_dirty: true,
             table_dirty: true,
@@ -142,13 +142,9 @@ impl App {
     }
 
     pub fn set_ball_speed(&mut self, mode: &str) {
-        if mode.eq_ignore_ascii_case("fast") {
-            self.ball_speed_mode = "fast";
-            self.ball_speed_scale = 1.35;
-        } else {
-            self.ball_speed_mode = "standard";
-            self.ball_speed_scale = 1.0;
-        }
+        let (m, k) = ball_speed_for(mode);
+        self.ball_speed_mode = m;
+        self.ball_speed_scale = k;
         self.hud_dirty = true;
     }
 
@@ -227,7 +223,7 @@ impl App {
     }
 
     pub fn step_frame(&mut self, dt_secs: f32) -> Vec<SfxEvent> {
-        let dt_clamped = dt_secs.clamp(0.0, 0.1);
+        let dt_clamped = dt_secs.clamp(0.0, 0.05);
         self.accumulator += dt_clamped * self.ball_speed_scale;
         let mut ticks = 0u32;
         let max_ticks = 6 * self.speed_mul.clamp(1, 8);
@@ -414,5 +410,19 @@ impl App {
             r_plunger,
             balls.join(",")
         )
+    }
+}
+
+pub const BALL_SPEED_RELAXED: f32 = 0.50;
+pub const BALL_SPEED_STANDARD: f32 = 0.65;
+pub const BALL_SPEED_FAST: f32 = 0.95;
+
+pub fn ball_speed_for(mode: &str) -> (&'static str, f32) {
+    if mode.eq_ignore_ascii_case("fast") {
+        ("fast", BALL_SPEED_FAST)
+    } else if mode.eq_ignore_ascii_case("relaxed") {
+        ("relaxed", BALL_SPEED_RELAXED)
+    } else {
+        ("standard", BALL_SPEED_STANDARD)
     }
 }

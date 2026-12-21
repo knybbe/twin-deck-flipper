@@ -44,7 +44,7 @@ cargo clippy --target wasm32-unknown-unknown -- -D warnings
 echo "==> 7. Building optimized web bundle..."
 ./scripts/build_web.sh
 
-echo "==> 8. Running Playwright e2e gate (shots-041/)..."
-OUT_DIR=shots-041 node tests/e2e-gate.mjs
+echo "==> 8. Running Playwright e2e gate (shots-042/)..."
+OUT_DIR=shots-042 node tests/e2e-gate.mjs
 
 echo "==> ALL CHECKS PASSED."

@@ -24,7 +24,7 @@ function loadPlaywright() {
 const { chromium } = loadPlaywright();
 
 const SITE_DIR = process.env.SITE_DIR || path.resolve(__dirname, "../site");
-const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-041");
+const OUT_DIR = process.env.OUT_DIR || path.resolve(__dirname, "../shots-042");
 const SETTINGS_SHOTS_DIR = path.resolve(__dirname, "screenshots");
 const LIVE_URL = process.env.LIVE_URL || "";
 
@@ -391,6 +391,9 @@ try {
     const persistedSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
     await page.getByRole("tab", { name: "Game" }).click();
     await page.waitForTimeout(80);
+    await page.locator('[data-speed="relaxed"]').click();
+    await page.waitForTimeout(80);
+    const relaxedSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
     await page.locator('[data-speed="standard"]').click();
     await page.waitForTimeout(80);
     const resetSpeed = (await page.evaluate(() => window.__tdf.getState().ballSpeed)) || "";
@@ -420,6 +423,7 @@ try {
       resetLabel,
       defaultSpeed,
       fastSpeed,
+      relaxedSpeed,
       persistedSpeed,
       resetSpeed,
       closedAfterEsc,
@@ -483,6 +487,7 @@ const failedSettings =
   settingsReport.defaultSpeed !== "standard" ||
   settingsReport.fastSpeed !== "fast" ||
   settingsReport.persistedSpeed !== "fast" ||
+  settingsReport.relaxedSpeed !== "relaxed" ||
   settingsReport.resetSpeed !== "standard" ||
   !settingsReport.closedAfterEsc ||
   !settingsReport.resumed ||
