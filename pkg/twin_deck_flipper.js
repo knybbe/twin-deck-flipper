@@ -119,6 +119,24 @@ export function tdf_set_paused(paused) {
 }
 
 /**
+ * @param {number} table_idx
+ * @param {number} width
+ * @param {number} height
+ * @param {Uint8Array | number[]} rgba
+ */
+export function tdf_set_playfield_art(table_idx, width, height, rgba) {
+    const val2 = +table_idx;
+    const val3 = +width;
+    const val4 = +height;
+    const ptr0 = passArray8ToWasm0(rgba, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.tdf_set_playfield_art(val2, val3, val4, ptr0, len0);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
  * @param {string} mode
  */
 export function tdf_set_quality(mode) {
@@ -2011,7 +2029,7 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1393, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1394, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_91cc6f1954752fc1___convert__closures_____invoke___wasm_bindgen_91cc6f1954752fc1___JsValue__core_d941ad8722425d2e___result__Result_____wasm_bindgen_91cc6f1954752fc1___JsError___true_);
             return ret;
         },
@@ -2372,6 +2390,13 @@ function makeMutClosure(arg0, arg1, f) {
     };
     CLOSURE_DTORS.register(real, state, state);
     return real;
+}
+
+function passArray8ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 1, 1) >>> 0;
+    getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

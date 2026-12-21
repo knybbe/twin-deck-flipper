@@ -5,22 +5,21 @@ export function fmtScore(n) {
 
 export class HudView {
   constructor() {
-    this.hud = document.getElementById('hud');
+    this.dmd = document.getElementById('dmd');
     this.score = document.getElementById('hud-score');
     this.playerDot = document.getElementById('hud-player-dot');
     this.playerName = document.getElementById('hud-player-name');
     this.mult = document.getElementById('hud-mult');
     this.save = document.getElementById('hud-ball-save');
-    this.combo = document.getElementById('hud-combo');
     this.overdrive = document.getElementById('hud-overdrive');
-    this.mb = document.getElementById('hud-multiball');
+    this.mb = document.getElementById('hud-mb');
     this.ballLabel = document.getElementById('hud-ball-label');
+    this.dmdLine = document.getElementById('dmd-line');
     this.pips = [
       document.getElementById('tilt-pip-1'),
       document.getElementById('tilt-pip-2'),
       document.getElementById('tilt-pip-3'),
     ];
-    this.banner = document.getElementById('banner');
     this.edgeL = document.getElementById('edge-left');
     this.edgeR = document.getElementById('edge-right');
     this.picker = document.getElementById('picker-overlay');
@@ -50,7 +49,7 @@ export class HudView {
 
     const inPicker = h.phase === 'picker';
     this.picker.classList.toggle('hidden', !inPicker);
-    this.hud.classList.toggle('hidden', inPicker);
+    this.dmd.classList.toggle('hidden', inPicker);
     const activePlay = h.phase === 'ready' || h.phase === 'live';
     this.flipperControls.classList.toggle('hidden', !activePlay && h.phase !== 'bonus' && h.phase !== 'pass');
     this.zoneL.classList.toggle('hidden', !activePlay);
@@ -63,11 +62,14 @@ export class HudView {
     this.mult.textContent = `${h.mult}X`;
     this.save.classList.toggle('hidden', !h.ballSave);
     this.save.classList.toggle('blink', !!h.ballSaveBlink);
-    this.combo.classList.toggle('hidden', !h.comboShow);
-    this.combo.textContent = `COMBO x${h.combo}`;
     this.overdrive.classList.toggle('hidden', !h.overdrive);
     this.mb.classList.toggle('hidden', !h.multiball);
     this.ballLabel.textContent = `BALL ${h.ball}/${h.ballsPerGame}`;
+
+    const dmdInfo = h.dmd || {};
+    const hasCallout = Boolean(dmdInfo.callout);
+    this.dmdLine.textContent = hasCallout ? dmdInfo.callout : (dmdInfo.objective || '');
+    this.dmdLine.classList.toggle('is-callout', hasCallout);
 
     this.pips.forEach((pip, i) => {
       pip.classList.remove('warn', 'danger');
@@ -76,8 +78,6 @@ export class HudView {
       }
     });
 
-    this.banner.classList.toggle('hidden', !h.banner);
-    this.banner.textContent = h.banner || '';
     this.edgeL.style.opacity = String(Math.min(1, h.nudgeL || 0));
     this.edgeR.style.opacity = String(Math.min(1, h.nudgeR || 0));
 

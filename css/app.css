@@ -79,38 +79,154 @@ html, body {
   background: linear-gradient(270deg, #ffb000, transparent);
 }
 
-/* Top HUD bar */
-.hud {
+/* Top pinball DMD dot-matrix strip (always dark amber-matrix panel per Modern Web Guidance) */
+.dmd {
   position: fixed;
   inset-block-start: 0;
   inset-inline: 0;
-  padding: calc(0.45rem + var(--safe-t)) calc(0.65rem + var(--safe-r)) 0.35rem calc(0.65rem + var(--safe-l));
+  padding: calc(0.28rem + var(--safe-t)) calc(0.5rem + var(--safe-r)) 0.2rem calc(0.5rem + var(--safe-l));
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.dmd-screen {
+  color-scheme: only dark;
+  position: relative;
+  flex: 1 1 auto;
+  max-inline-size: 620px;
+  block-size: 44px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background:
+    radial-gradient(rgba(255, 178, 48, 0.14) 1px, transparent 1.4px) 0 0 / 4px 4px,
+    linear-gradient(180deg, #0d0904 0%, #170f06 55%, #0a0703 100%);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, #5a3c12);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.65),
+    0 0 14px color-mix(in srgb, var(--accent) 32%, transparent),
+    inset 0 0 12px rgba(0, 0, 0, 0.85);
+  color: #ffc14d;
+  font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+@media (min-width: 641px) {
+  .dmd-screen {
+    block-size: 56px;
+    padding: 6px 14px;
+    border-radius: 11px;
+  }
+}
+
+.dmd-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  pointer-events: none;
-  z-index: 10;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
-.hud-left, .hud-right {
+.dmd-meta {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  gap: 0.38rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffd37a;
 }
 
-.hud-player {
-  display: inline-flex;
+.dmd-ball {
+  color: #ffb84a;
+}
+
+.dmd-mult {
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--accent);
+  color: #fff2cc;
+  font-size: 0.64rem;
+}
+
+.dmd-flag {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.6rem;
+  font-weight: 900;
+}
+.dmd-flag-save {
+  background: #66ffa6;
+  color: #062112;
+}
+.dmd-flag-save.blink {
+  animation: pulse-blink 0.35s steps(2, end) infinite;
+}
+.dmd-flag-mb {
+  background: #6fe7ff;
+  color: #031922;
+}
+.dmd-flag-od {
+  background: #ff9f2e;
+  color: #210e00;
+}
+
+.dmd-score {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(0.95rem, 3.2vw, 1.45rem);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #ffd875;
+  text-shadow: 0 0 8px rgba(255, 178, 48, 0.72);
+}
+
+.dmd-row-bot {
+  min-block-size: 14px;
+}
+
+.dmd-line {
+  font-size: clamp(0.60rem, 2.0vw, 0.80rem);
+  font-weight: 800;
+  letter-spacing: 0.10em;
+  color: #ffab2e;
+  text-shadow: 0 0 7px rgba(255, 160, 28, 0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dmd-line.is-callout {
+  color: #fff0b8;
+  text-shadow: 0 0 10px var(--accent), 0 0 6px #ff9f2e;
+}
+
+.dmd-btns {
+  display: flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.25rem 0.55rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--surface-border);
-  backdrop-filter: blur(10px);
-  font-weight: 700;
-  font-size: 0.8rem;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.dmd-btn {
+  min-inline-size: 38px;
+  min-block-size: 38px;
+  padding: 0 0.42rem;
+  font-size: 0.68rem;
+}
+
+@media (min-width: 641px) {
+  .dmd-meta { font-size: 0.76rem; }
+  .dmd-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    font-size: 0.76rem;
+  }
 }
 
 .player-dot {
