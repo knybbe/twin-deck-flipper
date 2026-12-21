@@ -7,13 +7,18 @@
   <script>
     try {
       const m = document.querySelector('meta[name="color-scheme"]');
-      const s = localStorage.getItem('tdf-theme');
-      if (s === 'light' || s === 'dark') m.content = s;
+      const s = localStorage.getItem('yl:theme') || localStorage.getItem('tdf-theme');
+      if (s === 'light' || s === 'dark') {
+        m.content = s;
+        document.documentElement.setAttribute('data-theme', s);
+        document.documentElement.classList.add(s);
+      }
     } catch (_) {}
   </script>
   <title>Twin-Deck Flipper</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/newborg-settings.css">
 </head>
 <body>
   <canvas id="gpu-canvas" aria-label="Twin-Deck Flipper 3D Pinball Table"></canvas>
@@ -95,9 +100,9 @@
     <div class="picker-head">
       <div class="brand">
         <h1>Twin-Deck Flipper</h1>
-        <span class="preview-pill">PREVIEW</span>
+        <span class="preview-pill">v0.3.0 Preview</span>
       </div>
-      <p class="credit">Newborg Game Labs &middot; v0.2.0</p>
+      <p class="credit">Newborg Game Labs &middot; v0.3.0 Preview</p>
     </div>
 
     <div class="picker-bottom">
@@ -156,44 +161,6 @@
       <label class="sr-only" for="initials-input">Three letter initials</label>
       <input id="initials-input" class="initials-input" maxlength="3" pattern="[A-Za-z0-9]{1,3}" autocomplete="off" value="ACE" autofocus>
       <button type="submit" class="btn-primary">SAVE</button>
-    </form>
-  </dialog>
-
-  <!-- Pause / Settings Menu Modal -->
-  <dialog id="dlg-menu" aria-labelledby="dlg-menu-title" closedby="any">
-    <h1 id="dlg-menu-title">Menu</h1>
-    <div class="menu-stack">
-      <button type="button" id="menu-resume" class="btn-primary" autofocus>Resume</button>
-      <button type="button" id="menu-restart" class="btn-secondary">Restart Game</button>
-      <button type="button" id="menu-tables" class="btn-secondary">Tables</button>
-      <div class="menu-row">
-        <span>Theme</span>
-        <div class="seg-group" role="group" aria-label="Theme">
-          <button type="button" class="seg-btn" data-theme="auto">Auto</button>
-          <button type="button" class="seg-btn" data-theme="light">Light</button>
-          <button type="button" class="seg-btn" data-theme="dark">Dark</button>
-        </div>
-      </div>
-      <div class="menu-row">
-        <span>Sound</span>
-        <button type="button" id="menu-sound" class="btn-secondary">On</button>
-      </div>
-      <div class="menu-row">
-        <span>Quality</span>
-        <div class="seg-group" role="group" aria-label="Quality">
-          <button type="button" class="seg-btn" data-quality="auto">Auto</button>
-          <button type="button" class="seg-btn" data-quality="high">High</button>
-          <button type="button" class="seg-btn" data-quality="low">Low</button>
-        </div>
-      </div>
-      <div class="menu-hs">
-        <h2>Top Scores</h2>
-        <ol id="menu-hs-list" class="hs-list"></ol>
-      </div>
-      <p class="about-line">Newborg Game Labs &middot; v0.2.0 &middot; <span id="backend-pill">GPU</span></p>
-    </div>
-    <form method="dialog" class="menu-close">
-      <button class="btn-secondary" value="close">Close</button>
     </form>
   </dialog>
 

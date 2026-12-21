@@ -1,9 +1,17 @@
 import { storage } from './storage.js';
 
+function clampVol(v, fallback = 0.8) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
 export class PinballAudio {
   constructor() {
     this.ctx = null;
+    this.masterGain = null;
     this.muted = storage.get('muted', false) === true;
+    this.volume = clampVol(storage.get('volume', 0.8), 0.8);
   }
 
   unlock() {
@@ -15,16 +23,32 @@ export class PinballAudio {
     if (!AC) return;
     try {
       this.ctx = new AC();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+      this.masterGain.connect(this.ctx.destination);
     } catch (_) {}
+  }
+
+  _syncGain() {
+    if (!this.ctx || !this.masterGain) return;
+    const target = this.muted ? 0 : this.volume;
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
   }
 
   setMuted(m) {
     this.muted = !!m;
     storage.set('muted', this.muted);
+    this._syncGain();
+  }
+
+  setVolume(v) {
+    this.volume = clampVol(v, this.volume);
+    storage.set('volume', this.volume);
+    this._syncGain();
   }
 
   playBatch(list) {
-    if (this.muted || !this.ctx || !list || !list.length) return;
+    if (this.muted || this.volume <= 0 || !this.ctx || !list || !list.length) return;
     for (const ev of list) {
       this._trigger(ev.k, ev.p || 0, ev.g || 1);
     }
@@ -32,6 +56,7 @@ export class PinballAudio {
 
   _tone(freq, freqEnd, dur, type, gainVal, pan) {
     const ctx = this.ctx;
+    const out = this.masterGain || ctx.destination;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
@@ -46,9 +71,9 @@ export class PinballAudio {
     if (ctx.createStereoPanner) {
       const sp = ctx.createStereoPanner();
       sp.pan.value = Math.max(-1, Math.min(1, pan));
-      osc.connect(g).connect(sp).connect(ctx.destination);
+      osc.connect(g).connect(sp).connect(out);
     } else {
-      osc.connect(g).connect(ctx.destination);
+      osc.connect(g).connect(out);
     }
     osc.start(now);
     osc.stop(now + dur + 0.01);
@@ -56,6 +81,7 @@ export class PinballAudio {
 
   _noise(dur, gainVal, filterFreq, pan) {
     const ctx = this.ctx;
+    const out = this.masterGain || ctx.destination;
     const now = ctx.currentTime;
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -72,9 +98,9 @@ export class PinballAudio {
     if (ctx.createStereoPanner) {
       const sp = ctx.createStereoPanner();
       sp.pan.value = pan;
-      src.connect(flt).connect(g).connect(sp).connect(ctx.destination);
+      src.connect(flt).connect(g).connect(sp).connect(out);
     } else {
-      src.connect(flt).connect(g).connect(ctx.destination);
+      src.connect(flt).connect(g).connect(out);
     }
     src.start(now);
   }
