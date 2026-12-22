@@ -1,5 +1,0 @@
-/target
-/site
-/e2e/node_modules
-/e2e/artifacts
-*.DS_Store

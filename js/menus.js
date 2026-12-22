@@ -301,7 +301,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
     // About / backend footer
     const about = document.createElement('p');
     about.className = 'tdf-slot-about';
-    about.append('Newborg Game Labs · v0.4.2 · ');
+    about.append('Newborg Game Labs · v0.4.3 · ');
     slotBackendPill = document.createElement('span');
     slotBackendPill.id = 'backend-pill';
     slotBackendPill.textContent = ((typeof getBackend === 'function' && getBackend()) || 'GPU').toUpperCase();
@@ -320,7 +320,7 @@ export function initMenus({ wasm, audio, getCurrentSlug, setCurrentSlug, getBack
   const settings = createGameSettings({
     gameId: 'twin-deck-flipper',
     title: 'Twin-Deck Flipper',
-    subtitle: 'v0.4.2',
+    subtitle: 'v0.4.3',
     actions: [
       { id: 'flipLeft', label: 'Left Flippers', defaultCodes: ['ShiftLeft', 'KeyZ', 'ArrowLeft'] },
       { id: 'flipRight', label: 'Right Flippers', defaultCodes: ['ShiftRight', 'KeyM', 'ArrowRight'] },
