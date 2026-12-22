@@ -852,9 +852,9 @@ dialog h2 {
 .tdf-slot-tbtn {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px;
-  min-height: 44px;
+  gap: 2px;
+  padding: 7px 9px;
+  min-height: 40px;
   border-radius: 10px;
   border: 1px solid var(--ngl-border);
   background: var(--ngl-bg);
@@ -902,11 +902,11 @@ dialog h2 {
   background: var(--ngl-bg);
 }
 .tdf-slot-speed {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .tdf-slot-pbtn {
-  min-width: 44px;
-  min-height: 38px;
+  min-width: 38px;
+  min-height: 34px;
   padding: 0 8px;
   border: 0;
   border-radius: 7px;
@@ -928,7 +928,7 @@ dialog h2 {
 .tdf-slot-rules {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
 }
 .tdf-slot-rule {
   display: flex;
@@ -966,6 +966,11 @@ dialog h2 {
 @media (max-width: 420px) {
   .tdf-slot-actions {
     grid-template-columns: 1fr 1fr;
+  }
+  .tdf-slot-speed .tdf-slot-pbtn {
+    min-width: 0;
+    padding: 0 7px;
+    font-size: 12px;
   }
   .tdf-slot-actions #menu-resume {
     grid-column: span 2;

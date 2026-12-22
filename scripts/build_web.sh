@@ -11,15 +11,16 @@ rm -rf site
 mkdir -p site/pkg
 
 echo "==> Running wasm-bindgen..."
-/opt/homebrew/bin/wasm-bindgen \
+${WASM_BINDGEN:-$(command -v wasm-bindgen || echo /opt/homebrew/bin/wasm-bindgen)} \
   --target web \
   --no-typescript \
   --out-dir site/pkg \
   target/wasm32-unknown-unknown/release/twin_deck_flipper.wasm
 
-if [ -x /opt/homebrew/bin/wasm-opt ]; then
+WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || echo /opt/homebrew/bin/wasm-opt)}"
+if [ -x "$WASM_OPT" ]; then
   echo "==> Optimizing WASM with wasm-opt -Oz..."
-  /opt/homebrew/bin/wasm-opt -Oz \
+  "$WASM_OPT" -Oz \
     --enable-bulk-memory \
     --enable-nontrapping-float-to-int \
     --enable-sign-ext \
