@@ -279,7 +279,7 @@ fn dist_ball_to_flipper_blade(pos: Vec2, fl: &twin_deck_flipper::physics::Flippe
 
 #[test]
 fn bot_play() {
-    let mut md = String::from("# Twin-Deck Flipper v0.4.3 — Gameplay Analysis\n\n");
+    let mut md = String::from("# Twin-Deck Flipper v0.4.4 — Gameplay Analysis\n\n");
     md.push_str("| Table | Mean (s) | Median (s) | Mean Spd | Peak Spd | <3s Drains | L-Out / C / R-Out | Azimuth Spread | Cradles | WD/ball | Tunnels / Contain / Under |\n");
     md.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
 
